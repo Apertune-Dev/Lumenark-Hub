@@ -5,13 +5,13 @@ This file is the **only** place where project status is recorded.
 **Current status: planning.** This repository contains documentation and requirements
 only — no implementation code yet. All milestones below are proposals and become binding
 through the OpenSpec workflow (propose → apply → archive). The first OpenSpec change
-(M1 core server & identity) is approved and in the apply phase — see the milestone table.
+(M1 core server & identity) is complete and archived — see the milestone table.
 
 ## Milestones
 
 | Milestone | Scope | Status |
 |---|---|---|
-| M1: Core server & identity | Rust HTTP API skeleton, PostgreSQL schema and migrations, device key generation/verification, owner enrollment, device pairing (single-use, short-lived codes), key revocation, owner key recovery flow | 🔨 Apply phase in progress — [change](../openspec/changes/m1-core-server-identity/proposal.md) |
+| M1: Core server & identity | Rust HTTP API skeleton, PostgreSQL schema and migrations, device key generation/verification, owner enrollment, device pairing (single-use, short-lived codes), key revocation, owner key recovery flow | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m1-core-server-identity/proposal.md) |
 | M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | 📋 Planned |
 | M3: Sharing | Share creation from the Lumenark UI, permission tiers (`read`, `comment`, `comment+rate`), expiration dates, revocation, guest display-name prompt, comment/rating/color-tag contributions, guest contribution lifecycle (edit/delete/moderation), live share content, guest feedback sync to the owner's catalog | 📋 Planned |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection | 📋 Planned |

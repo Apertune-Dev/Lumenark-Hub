@@ -953,6 +953,13 @@ dependencies = [
 [[package]]
 name = "lumenark-hub-cli"
 version = "0.1.0"
+dependencies = [
+ "base64 0.23.1",
+ "chrono",
+ "ed25519-dalek",
+ "lumenark-hub-core",
+ "rand 0.10.5",
+]
 
 [[package]]
 name = "lumenark-hub-core"

@@ -1,0 +1,82 @@
+# Lumenark Hub API (M1)
+
+Base URL: `http://127.0.0.1:8080/api/v1` (default bind; override with
+`HUB_BIND_ADDR`). Bodies are JSON. Errors follow
+`{"error": {"code": "...", "message": "..."}}` with a stable machine-readable
+`code`. Internal errors are logged server-side with their cause.
+
+## Authentication (ed25519-v1)
+
+Authenticated endpoints require five headers, signed per design §4:
+
+| Header | Meaning |
+|---|---|
+| `X-Lumenark-Key-Id` | UUID of the `device_keys` row |
+| `X-Lumenark-Timestamp` | Unix seconds; must be within ±300 s of server time |
+| `X-Lumenark-Nonce` | Random value, unique per key (replay protection) |
+| `X-Lumenark-Alg` | `ed25519-v1` (the only supported algorithm) |
+| `X-Lumenark-Signature` | Base64 ed25519 signature over the canonical string |
+
+Canonical string (UTF-8, `\n`-separated, six lines):
+
+```text
+ed25519-v1
+<METHOD>
+<PATH>
+<TIMESTAMP>
+<NONCE>
+<SHA256-HEX of the raw request body>
+```
+
+`PATH` is the original request path including the `/api/v1` prefix (before
+router nesting strips it). The private key never leaves the client; the Hub
+stores public keys only. Revoked keys and replayed nonces are rejected with
+`401`.
+
+## Endpoints
+
+| Method & path | Auth | Purpose |
+|---|---|---|
+| `POST /enroll` | none (first run only) | Create the owner; returns a one-time recovery code + lockout warning |
+| `POST /pairing-codes` | signed | Create a single-use pairing code (10 min expiry, max 5 attempts) |
+| `POST /pair` | none (redeems code) | Register an additional device key for the same user |
+| `GET /keys` | signed | List the user's device keys |
+| `DELETE /keys/{id}` | signed | Revoke a key, effective immediately |
+| `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key |
+| `GET /audit` | signed | List the 100 most recent audit entries |
+| `GET /health` | none | Liveness probe (`ok`) |
+
+Request bodies: `enroll`/`pair`/`recover` take `{"public_key": "<64 hex
+chars>", "label": "..."}`; `pair`/`recover` also take `"code"`. Pairing codes
+are 20 Crockford-base32 characters, recovery codes 26; only their SHA-256
+hashes are stored.
+
+Rate limit: 10 requests/minute per client IP on all routes (override with
+`HUB_RATE_LIMIT_PER_MIN`); exceeded requests get `429 rate_limited`.
+
+## Trying it locally (dev)
+
+```bash
+# Dev database and server (see AGENTS.md for details):
+podman run -d --name lumenark-hub-pg -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub \
+  -e POSTGRES_DB=lumenark_hub -p 55432:5432 docker.io/library/postgres:18-alpine
+HUB_DATABASE_URL=postgres://hub:hub@localhost:55432/lumenark_hub \
+  cargo run -p lumenark-hub-app
+
+# Generate a dev keypair (never for production):
+cargo run -p lumenark-hub-cli -- keygen
+
+# Enroll (public, first run only) — save the recovery_code from the response!
+curl -s -X POST http://127.0.0.1:8080/api/v1/enroll \
+  -H 'content-type: application/json' \
+  -d '{"public_key":"<public_key_hex>","label":"my-laptop"}'
+
+# Sign a request and call an authenticated endpoint — pass the printed
+# x-lumenark-* lines as curl -H headers:
+cargo run -p lumenark-hub-cli -- sign --key <secret_key_hex> --key-id <key_id> \
+  --method GET --path /api/v1/keys
+curl -s http://127.0.0.1:8080/api/v1/keys \
+  -H 'x-lumenark-key-id: <key_id>' -H 'x-lumenark-timestamp: <ts>' \
+  -H 'x-lumenark-nonce: <nonce>' -H 'x-lumenark-alg: ed25519-v1' \
+  -H 'x-lumenark-signature: <base64>'
+```

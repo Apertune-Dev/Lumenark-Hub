@@ -32,6 +32,6 @@ parentheses.
 
 ## Dev tooling & tests
 
-- [ ] `lumenark-hub-cli`: local keypair generation and request signing for tests (never deployed; the Hub never generates production keys)
-- [ ] Integration tests: enroll → pair → list → revoke → recover flows; replay rejection; expired pairing code; wrong signature; enroll closed after first owner
-- [ ] Document the M1 API endpoints; update [roadmap](../../../docs/roadmap.md) status when tasks complete
+- [x] `lumenark-hub-cli`: local keypair generation and request signing for tests (never deployed; the Hub never generates production keys)
+- [x] Integration tests: enroll → pair → list → revoke → recover flows; replay rejection; expired pairing code; wrong signature; enroll closed after first owner
+- [x] Document the M1 API endpoints; update [roadmap](../../../docs/roadmap.md) status when tasks complete

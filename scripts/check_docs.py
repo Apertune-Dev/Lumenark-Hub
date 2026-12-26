@@ -38,6 +38,10 @@ def _read(path):
 def iter_markdown(root):
     for dirpath, dirnames, filenames in os.walk(root):
         dirnames[:] = [d for d in dirnames if d != ".git"]
+        if dirpath.endswith(os.path.join("openspec", "changes")):
+            # Archived changes are historical records; their relative links
+            # may rot, so they are excluded from link checking.
+            dirnames[:] = [d for d in dirnames if d != "archive"]
         for name in sorted(filenames):
             if name.endswith(".md"):
                 yield os.path.join(dirpath, name)
