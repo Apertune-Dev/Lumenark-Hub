@@ -61,7 +61,9 @@ fn code_hash(code: &str) -> [u8; 32] {
 }
 
 /// Look up a device key that exists and is not revoked.
-async fn active_key(
+/// Load a device key that exists and is not revoked. Public so the API
+/// layer can guard endpoints (e.g. the audit endpoint).
+pub async fn require_active_key(
     conn: &mut PgConnection,
     key_id: Uuid,
 ) -> Result<db::DeviceKeyRow, IdentityError> {
@@ -118,7 +120,7 @@ pub async fn create_pairing_code(
     conn: &mut PgConnection,
     actor_key_id: Uuid,
 ) -> Result<String, IdentityError> {
-    let key = active_key(conn, actor_key_id).await?;
+    let key = require_active_key(conn, actor_key_id).await?;
     let code = generate_code::<PAIRING_CODE_BYTES>();
     let expires_at = Utc::now() + Duration::minutes(PAIRING_CODE_TTL_MINUTES);
     let mut tx = conn.begin().await?;
@@ -180,7 +182,7 @@ pub async fn list_keys(
     conn: &mut PgConnection,
     actor_key_id: Uuid,
 ) -> Result<Vec<db::DeviceKeyRow>, IdentityError> {
-    let key = active_key(conn, actor_key_id).await?;
+    let key = require_active_key(conn, actor_key_id).await?;
     Ok(db::list_device_keys(conn, key.user_id).await?)
 }
 
@@ -191,7 +193,7 @@ pub async fn revoke_key(
     actor_key_id: Uuid,
     target_key_id: Uuid,
 ) -> Result<bool, IdentityError> {
-    let actor = active_key(conn, actor_key_id).await?;
+    let actor = require_active_key(conn, actor_key_id).await?;
     let target = db::find_device_key(conn, target_key_id)
         .await?
         .ok_or(IdentityError::KeyNotFound)?;

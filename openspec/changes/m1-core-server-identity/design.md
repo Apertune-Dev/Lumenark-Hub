@@ -49,7 +49,7 @@ Migrations via `sqlx::migrate!`, **append-only** — never edit an applied migra
 | `pairing_codes` | `id uuid pk`, `user_id fk`, `code_hash bytea unique`, `created_at`, `expires_at`, `used_at null`, `attempts int default 0` | Only SHA-256 hashes stored. |
 | `recovery_codes` | `id uuid pk`, `user_id fk`, `code_hash bytea unique`, `created_at`, `used_at null` | One active code per user (partial unique index on `user_id where used_at is null`). |
 | `auth_nonces` | `key_id fk`, `nonce text`, `expires_at`, `pk (key_id, nonce)` | Replay protection; expired rows removed by a periodic cleanup task. |
-| `audit_log` | `id bigserial pk`, `actor_key_id null`, `action text`, `target text`, `created_at`, `details jsonb` | Identity operations write here (platform spec, audit log). |
+| `audit_log` | `id bigserial pk`, `actor_key_id null`, `action text`, `target uuid null`, `created_at`, `details jsonb` | Identity operations write here (platform spec, audit log). |
 
 ## 4. Request authentication — signed requests
 
@@ -68,6 +68,10 @@ Canonical string that gets signed:
 ```text
 ed25519-v1\n<METHOD>\n<PATH>\n<TIMESTAMP>\n<NONCE>\n<SHA256-HEX of request body>
 ```
+
+`PATH` is the original request path as the client sees it (including any
+`/api/v1` prefix), before router nesting strips prefixes — the API reads it
+from axum's `OriginalUri` extension.
 
 Verification steps, in order: key exists and `revoked_at` is null → alg supported →
 `|now − timestamp| ≤ 300 s` (handles clock skew; clients need rough NTP sync) → nonce

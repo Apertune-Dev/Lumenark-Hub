@@ -13,3 +13,4 @@ workspace = true
 sqlx.workspace = true
 uuid.workspace = true
 chrono.workspace = true
+serde.workspace = true
