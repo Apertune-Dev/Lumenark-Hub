@@ -1,0 +1,15 @@
+# Python
+__pycache__/
+*.pyc
+
+# Rust (once implementation starts)
+/target
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Editors
+.idea/
+*.swp
+*.swo
