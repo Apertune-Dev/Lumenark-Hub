@@ -17,6 +17,18 @@ ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 LINK_RE = re.compile(r"\[[^\]]*\]\(([^)\s#]+)(?:#[^)]*)?\)")
 ADR_FILE_RE = re.compile(r"\d{3}-.*\.md$")
 
+# One-way crate dependency direction (M1 design §1): a crate may only depend on
+# crates later in this list. Update when the workspace changes; the M1 change's
+# design.md is the authoritative list.
+CRATE_ORDER = [
+    "lumenark-hub-app",
+    "lumenark-hub-cli",
+    "lumenark-hub-api",
+    "lumenark-hub-identity",
+    "lumenark-hub-db",
+    "lumenark-hub-core",
+]
+
 
 def _read(path):
     with open(path, encoding="utf-8") as f:
@@ -120,12 +132,51 @@ def check_spec_format(root):
     return errors
 
 
+def check_dependency_direction(root):
+    """Hub crates may only depend on crates later in CRATE_ORDER (M1 design §1)."""
+    errors = []
+    workspace = os.path.join(root, "Cargo.toml")
+    if not os.path.exists(workspace):
+        return errors  # no Rust workspace yet
+    text = _read(workspace)
+    m = re.search(r"members\s*=\s*\[(.*?)\]", text, re.S)
+    if not m:
+        return errors
+    order = {name: i for i, name in enumerate(CRATE_ORDER)}
+    for member in re.findall(r'"([^"]+)"', m.group(1)):
+        toml = os.path.join(root, member, "Cargo.toml")
+        name = os.path.basename(member.rstrip("/"))
+        if not os.path.exists(toml):
+            errors.append(f"{member}: missing Cargo.toml")
+            continue
+        for line in _read(toml).splitlines():
+            dm = re.match(r"\s*(lumenark-hub-[a-z-]+)\s*(\.workspace|=)", line)
+            if not dm:
+                continue
+            dep = dm.group(1)
+            if dep == name:
+                continue
+            if dep not in order or name not in order:
+                errors.append(
+                    f"{name}: unknown hub crate '{dep}' — update CRATE_ORDER in "
+                    "scripts/check_docs.py"
+                )
+                continue
+            if order[dep] <= order[name]:
+                errors.append(
+                    f"{name} depends on {dep}, violating the one-way direction "
+                    "app → api → identity → db → core (M1 design §1)"
+                )
+    return errors
+
+
 def run_checks(root):
     errors = []
     errors += check_links(root)
     errors += check_spec_domains(root)
     errors += check_adr_index(root)
     errors += check_spec_format(root)
+    errors += check_dependency_direction(root)
     return errors
 
 

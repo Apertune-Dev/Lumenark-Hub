@@ -1,0 +1,35 @@
+# Dependencies and License Review
+
+Authoritative record of third-party crates approved for use in Lumenark Hub, per
+[licensing.md](licensing.md). Licenses were verified on 2026-12-27 against the
+published crate manifests (the `.crate` files served by crates.io /
+static.crates.io), not assumed. `Cargo.lock` is committed and is the resolved
+truth at build time.
+
+Standing rules (from licensing.md): review commercial use and redistribution
+separately; keep all upstream notices; never add a dependency silently; a person
+reviews anything with source, share-alike, patent, font, or data obligations. The
+`NOTICE` generator arrives with M6 packaging — until then this file is the record.
+
+## Approved
+
+| Crate | Version verified | License (SPDX) | Obligations / notes |
+|---|---|---|---|
+| axum | 0.8.9 | MIT | Permissive; retain copyright notice. |
+| tokio | 1.55.0 | MIT | Permissive. |
+| sqlx | 0.9.1 | MIT OR Apache-2.0 | Dual-licensed. Feature set confirmed at first use (database slice). |
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | Attribution-bearing: copyright notice and license text must travel with distributions (M6 `NOTICE`). API reviewed at first use (API slice). |
+| sha2 | 0.11.3 | MIT OR Apache-2.0 | Dual-licensed. |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | Dual-licensed. |
+| uuid | 1.30.0 | Apache-2.0 OR MIT | Dual-licensed. |
+| serde | 1.0.230 | MIT OR Apache-2.0 | Dual-licensed. |
+| serde_json | 1.0.157 | MIT OR Apache-2.0 | Dual-licensed. |
+| governor | 0.10.4 | MIT | Rate limiting; the axum middleware is hand-rolled in `lumenark-hub-api` (API slice). |
+| tracing | 0.1.45 | MIT | Permissive. |
+| thiserror | 2.0.24 | MIT OR Apache-2.0 | Dual-licensed. |
+
+## Evaluated, not approved
+
+| Crate | Version | License | Reason |
+|---|---|---|---|
+| tower-governor | 0.8.0, 0.7.0 | MIT (LICENSE file, © 2024 Ben Wishovich — verified via docs.rs source) | Every version's `.crate` artifact currently returns 404 `NoSuchKey` from static.crates.io (upstream storage issue), so it cannot be built. Rate limiting uses `governor` directly instead. Re-verify before any future use. |

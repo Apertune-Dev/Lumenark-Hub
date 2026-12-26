@@ -6,9 +6,9 @@ parentheses.
 
 ## Workspace & governance
 
-- [ ] Create the Cargo workspace with the crates from design §1; enforce dependency direction `app → api → identity → db → core`
-- [ ] Add `rustfmt.toml` / `clippy.toml` mirroring Lumenark; extend `.github/workflows/docs-check.yml` with `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` jobs
-- [ ] Create `docs/dependencies.md` with a license review entry for every dependency (design §10, [licensing rules](../../../docs/licensing.md)) — no task below may be checked off before its dependencies are reviewed
+- [x] Create the Cargo workspace with the crates from design §1; enforce dependency direction `app → api → identity → db → core`
+- [x] Add `rustfmt.toml` / `clippy.toml` mirroring Lumenark; extend `.github/workflows/docs-check.yml` with `cargo fmt --check`, `cargo clippy -- -D warnings`, and `cargo test` jobs
+- [x] Create `docs/dependencies.md` with a license review entry for every dependency (design §10, [licensing rules](../../../docs/licensing.md)) — no task below may be checked off before its dependencies are reviewed
 
 ## Database (platform spec: PostgreSQL storage)
 

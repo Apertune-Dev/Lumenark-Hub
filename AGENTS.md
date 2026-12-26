@@ -26,6 +26,7 @@ and offline-first collaboration sync between Lumenark applications.
   stay-out-of-sync, or load-from-server, per item or in bulk (ADR-006).
 - **Never commit** API keys, tokens, private keys, or other secrets.
 - **Never commit to `main`.** Every change is a pull request from its own branch.
+- **Never add a crate to the workspace** outside of an approved change.
 - **Never add a dependency, font, or other asset** without a license review entry per
   [`docs/licensing.md`](docs/licensing.md). Prefer pure Rust with an Apache-2.0-compatible
   license.
@@ -37,6 +38,20 @@ and offline-first collaboration sync between Lumenark applications.
   [roadmap open decisions](docs/roadmap.md#open-decisions)). Write an ADR or ask.
 
 If a spec or decision seems wrong, say so. Do not change the approach silently.
+
+## Where code goes
+
+| Code | Place |
+|---|---|
+| Domain types and pure logic, no I/O | `lumenark-hub-core` |
+| SQL, migrations, queries | `lumenark-hub-db` |
+| Enrollment, pairing, recovery, signature verification | `lumenark-hub-identity` |
+| HTTP routes, middleware, error format | `lumenark-hub-api` |
+| Binary wiring and configuration | `lumenark-hub-app` |
+| Dev-only key generation and request signing | `lumenark-hub-cli` |
+
+Dependencies flow one way: `app → api → identity → db → core` (M1 design §1),
+enforced by `scripts/check_docs.py` in CI.
 
 ## What to read
 
@@ -52,17 +67,20 @@ If a spec or decision seems wrong, say so. Do not change the approach silently.
 
 ## Commands
 
-Run both before calling a change done. CI (`.github/workflows/docs-check.yml`) runs the
-same checks.
+Run all five before calling a change done. CI (`.github/workflows/docs-check.yml`) runs
+the same checks.
 
 ```bash
+cargo fmt --all -- --check
+cargo clippy --workspace --all-targets -- -D warnings
+cargo test --workspace --all-targets
 python3 scripts/check_docs.py
 python3 -m unittest discover -s scripts -p 'test_*.py' -v
 ```
 
-The first finds broken links, spec domains missing from their indexes, ADRs missing from
-the decisions index, and specs that violate the OpenSpec Requirement/Scenario format. If
-it is wrong about something, fix it with a test in `scripts/test_check_docs.py`.
-
-Once implementation starts, this section SHALL also list the Rust checks (`cargo fmt`,
-`cargo clippy`, `cargo test`), mirroring Lumenark, and CI SHALL run them too.
+The Rust checks mirror Lumenark. The Python checks find broken links, spec domains
+missing from their indexes, ADRs missing from the decisions index, specs that violate
+the OpenSpec Requirement/Scenario format, and crate dependencies that violate the
+one-way direction (M1 design §1). If a check is wrong about something, fix it with a
+test in `scripts/test_check_docs.py`. While working, test one crate with
+`cargo test -p <crate>`.

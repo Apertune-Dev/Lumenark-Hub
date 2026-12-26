@@ -1,0 +1,54 @@
+[workspace]
+resolver = "2"
+members = [
+    "crates/lumenark-hub-core",
+    "crates/lumenark-hub-db",
+    "crates/lumenark-hub-identity",
+    "crates/lumenark-hub-api",
+    "crates/lumenark-hub-app",
+    "crates/lumenark-hub-cli",
+]
+
+[workspace.package]
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.85"
+license = "Apache-2.0"
+repository = "https://github.com/Apertune-Dev/Lumenark-Hub"
+
+# Dependency direction (M1 design §1): app → api → identity → db → core;
+# the dev-only cli may depend on core. A crate may only depend on crates
+# later in that chain. scripts/check_docs.py enforces this in CI.
+[workspace.dependencies]
+# Web framework and async runtime
+axum = "0.8"
+tokio = { version = "1", features = ["full"] }
+tracing = "0.1"
+
+# Database (feature set confirmed at first use, database slice)
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid"] }
+
+# Identity and signatures (APIs reviewed at first use, identity/API slices)
+ed25519-dalek = "3"
+sha2 = "0.11"
+base64 = "0.23"
+
+# Rate limiting: middleware is hand-rolled on governor in the api crate
+# (tower-governor evaluated but not approved — see docs/dependencies.md)
+governor = "0.10"
+
+# Serialization and errors
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+thiserror = "2"
+
+# Utilities
+uuid = { version = "1", features = ["v4", "serde"] }
+
+[workspace.lints.rust]
+unsafe_code = "deny" # FFI wrapper crates may override this explicitly
+
+[workspace.lints.clippy]
+unwrap_used = "warn" # banned in production code, allowed in tests (clippy.toml)
+too_many_lines = "warn"
+cognitive_complexity = "warn"

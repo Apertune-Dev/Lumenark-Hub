@@ -113,6 +113,45 @@ class DocsCheckTests(unittest.TestCase):
         errors = check_docs.run_checks(self.root)
         self.assertTrue(any("no '#### Scenario:'" in e for e in errors), errors)
 
+    def _write_workspace(self, members):
+        """members: dict of crate name -> list of hub-crate dependencies."""
+        write(
+            self.root,
+            "Cargo.toml",
+            "[workspace]\nmembers = [\n"
+            + "".join(f'    "crates/{name}",\n' for name in members)
+            + "]\n",
+        )
+        for name, deps in members.items():
+            write(
+                self.root,
+                f"crates/{name}/Cargo.toml",
+                f'[package]\nname = "{name}"\n\n[dependencies]\n'
+                + "".join(f"{dep}.workspace = true\n" for dep in deps),
+            )
+
+    def test_dependency_direction_valid(self):
+        self._write_workspace(
+            {
+                "lumenark-hub-app": ["lumenark-hub-api"],
+                "lumenark-hub-api": ["lumenark-hub-identity"],
+                "lumenark-hub-identity": ["lumenark-hub-db"],
+                "lumenark-hub-db": ["lumenark-hub-core"],
+                "lumenark-hub-core": [],
+            }
+        )
+        self.assertEqual(check_docs.check_dependency_direction(self.root), [])
+
+    def test_dependency_direction_reverse_detected(self):
+        self._write_workspace(
+            {
+                "lumenark-hub-core": ["lumenark-hub-db"],
+                "lumenark-hub-db": [],
+            }
+        )
+        errors = check_docs.check_dependency_direction(self.root)
+        self.assertTrue(any("one-way direction" in e for e in errors), errors)
+
 
 if __name__ == "__main__":
     unittest.main()
