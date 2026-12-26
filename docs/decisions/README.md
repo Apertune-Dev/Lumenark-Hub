@@ -1,0 +1,22 @@
+# Architecture Decisions
+
+These decisions (ADRs) are **binding**. To deviate from one, write a new one that replaces it.
+
+You do not need to read them all. The rules below are enough for most work. Read the whole
+decision before you change something that it covers, because it also has the reasons and
+what was tried before.
+
+| ADR | Rule | Status |
+|---|---|---|
+| [001](001-apache-2-0-license.md) | Apache-2.0, the same license as Lumenark, and only dependencies that fit it | Accepted |
+| [002](002-openspec-spec-driven-development.md) | OpenSpec propose → apply → archive; no implementation without an approved spec or active change | Accepted |
+| [003](003-rust-backend-with-web-frontend.md) | Rust backend; browser-based web frontend for the gallery | Accepted |
+| [004](004-self-hosted-postgresql-podman.md) | Self-hosted server; podman container or bare-metal installation with PostgreSQL | Accepted |
+| [005](005-lightweight-key-based-identity.md) | Identity is a per-application cryptographic keypair; no accounts or passwords; guests use display names | Accepted |
+| [006](006-offline-first-sync-user-confirmed-conflicts.md) | Offline-first sync; conflicts are resolved only by user confirmation (overwrite server / stay out of sync / load from server), one or all | Accepted |
+| [007](007-guest-contributions-are-per-author-annotations.md) | Guest comments merge into the owner's thread via the standard merge model; guest ratings/labels are per-author annotations and never overwrite the owner's own values without explicit adoption | Accepted |
+| [008](008-shares-are-live-views.md) | A share is a live view of its source folder, project, or collection; membership changes propagate | Accepted |
+
+Open decisions that still need an ADR are listed in
+[../roadmap.md](../roadmap.md#open-decisions) (frontend framework, rendition storage,
+original-file sync, share passwords, expiration policy).
