@@ -24,6 +24,20 @@ jobs:
 
   rust:
     runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: lumenark_hub
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U hub -d lumenark_hub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
     steps:
       - uses: actions/checkout@v7
         with:
@@ -37,3 +51,5 @@ jobs:
         run: cargo clippy --workspace --all-targets -- -D warnings
       - name: Tests
         run: cargo test --workspace --all-targets
+        env:
+          DATABASE_URL: postgres://hub:hub@localhost:55432/lumenark_hub

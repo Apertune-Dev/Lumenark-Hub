@@ -3,6 +3,8 @@
 
 use sha2::{Digest, Sha256};
 
+pub mod crockford;
+
 /// Identity of a `device_keys` row.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct KeyId(pub uuid::Uuid);
@@ -55,6 +57,14 @@ pub fn body_hash_hex(body: &[u8]) -> String {
     to_hex(&hasher.finalize())
 }
 
+/// SHA-256 of arbitrary data as raw bytes (for stored code hashes,
+/// M1 design §6–§7).
+pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
+    let mut hasher = Sha256::new();
+    hasher.update(data);
+    hasher.finalize().into()
+}
+
 /// The canonical string that clients sign and the Hub verifies
 /// (M1 design §4): `alg\nMETHOD\nPATH\nTIMESTAMP\nNONCE\nBODY_SHA256_HEX`.
 pub fn canonical_string(
@@ -93,6 +103,14 @@ mod tests {
         // Well-known SHA-256 of the empty string.
         assert_eq!(
             body_hash_hex(b""),
+            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+        );
+    }
+
+    #[test]
+    fn sha256_bytes_matches_hex() {
+        assert_eq!(
+            to_hex(&sha256_bytes(b"")),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
     }

@@ -26,7 +26,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 
 # Database (feature set confirmed at first use, database slice)
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono"] }
 
 # Identity and signatures (APIs reviewed at first use, identity/API slices)
 ed25519-dalek = "3"
@@ -44,6 +44,7 @@ thiserror = "2"
 
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
+chrono = "0.4"
 
 [workspace.lints.rust]
 unsafe_code = "deny" # FFI wrapper crates may override this explicitly
