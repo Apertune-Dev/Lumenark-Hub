@@ -1,18 +1,19 @@
 version: 2
 updates:
-  # Rust dependencies (inert until a Cargo.toml exists)
-  - package-ecosystem: "cargo"
-    directory: "/"
-    schedule:
-      interval: "weekly"
-      day: "monday"
-    open-pull-requests-limit: 5
-    labels:
-      - "dependencies"
-      - "rust"
-    commit-message:
-      prefix: "chore(deps)"
-      include: "scope"
+  # Rust dependencies: re-add this block when the first Cargo.toml lands.
+  # Without a manifest, dependabot's cargo updates fail on every run.
+  # - package-ecosystem: "cargo"
+  #   directory: "/"
+  #   schedule:
+  #     interval: "weekly"
+  #     day: "monday"
+  #   open-pull-requests-limit: 5
+  #   labels:
+  #     - "dependencies"
+  #     - "rust"
+  #   commit-message:
+  #     prefix: "chore(deps)"
+  #     include: "scope"
 
   # GitHub Actions
   - package-ecosystem: "github-actions"

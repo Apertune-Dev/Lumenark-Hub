@@ -9,8 +9,12 @@ jobs:
   docs-check:
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
-      - uses: actions/setup-python@v5
+      # Check out by branch name, not raw SHA: this remote rejects fetch-by-SHA,
+      # and the PR merge ref can go stale when a PR is merged mid-run.
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ github.head_ref || github.ref_name }}
+      - uses: actions/setup-python@v7
         with:
           python-version: "3.x"
       - name: Check docs consistency
