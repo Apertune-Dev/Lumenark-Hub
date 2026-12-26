@@ -12,8 +12,8 @@ parentheses.
 
 ## Database (platform spec: PostgreSQL storage)
 
-- [ ] `sqlx` pool and append-only migrations for all tables in design §3
-- [ ] Migration behavior: fresh database migrates cleanly; a newer-schema database refuses startup with a clear error
+- [x] `sqlx` pool and append-only migrations for all tables in design §3
+- [x] Migration behavior: fresh database migrates cleanly; a newer-schema database refuses startup with a clear error
 
 ## Identity (identity spec)
 

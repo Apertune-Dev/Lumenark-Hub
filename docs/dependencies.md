@@ -17,7 +17,7 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 |---|---|---|---|
 | axum | 0.8.9 | MIT | Permissive; retain copyright notice. |
 | tokio | 1.55.0 | MIT | Permissive. |
-| sqlx | 0.9.1 | MIT OR Apache-2.0 | Dual-licensed. Feature set confirmed at first use (database slice). |
+| sqlx | 0.9.1 | MIT OR Apache-2.0 | Dual-licensed. In use since the database slice (runtime-tokio, postgres, migrate, macros, uuid, chrono). |
 | ed25519-dalek | 3.0.0 | BSD-3-Clause | Attribution-bearing: copyright notice and license text must travel with distributions (M6 `NOTICE`). API reviewed at first use (API slice). |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | Dual-licensed. |
 | base64 | 0.23.1 | MIT OR Apache-2.0 | Dual-licensed. |
@@ -27,6 +27,7 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | governor | 0.10.4 | MIT | Rate limiting; the axum middleware is hand-rolled in `lumenark-hub-api` (API slice). |
 | tracing | 0.1.45 | MIT | Permissive. |
 | thiserror | 2.0.24 | MIT OR Apache-2.0 | Dual-licensed. |
+| chrono | 0.4.46 | MIT OR Apache-2.0 | Dual-licensed. Timestamp mapping for sqlx rows. |
 
 ## Evaluated, not approved
 

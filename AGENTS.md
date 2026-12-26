@@ -84,3 +84,11 @@ the OpenSpec Requirement/Scenario format, and crate dependencies that violate th
 one-way direction (M1 design §1). If a check is wrong about something, fix it with a
 test in `scripts/test_check_docs.py`. While working, test one crate with
 `cargo test -p <crate>`.
+
+Database slices need a dev PostgreSQL (CI provides one as a service):
+
+```bash
+podman run -d --name lumenark-hub-pg -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub \
+  -e POSTGRES_DB=lumenark_hub -p 55432:5432 docker.io/library/postgres:18-alpine
+export DATABASE_URL=postgres://hub:hub@localhost:55432/lumenark_hub
+```
