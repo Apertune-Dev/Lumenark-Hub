@@ -28,19 +28,20 @@ branches, merged in order. No implementation before this change is approved and 
 - [x] Image job: build from `Containerfile`, push to `ghcr.io/apertune-dev/lumenark-hub`
       with the version tag (+ `latest` for full releases, per open points 2/3/5)
 - [ ] Dry run: test-tag image pushed, pulls successfully, carries NOTICE; clean up
+      Dry run push verified (pipeline green, image pushed to ghcr); pull verification and deletion of the throwaway 0.0.0-rc.1 image are pending the owner flipping the package visibility to public in org package settings.
 - [x] `docs/deployment.md`: published-image quickstart (`podman pull ghcr.io/...`)
 - [x] `README.md`: install section points to releases page + ghcr
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 3 — Finale
 
-- [ ] Merge the delta (`specs/platform/spec.md`) into `openspec/specs/platform/spec.md`
-- [ ] Archive the change
+- [x] Merge the delta (`specs/platform/spec.md`) into `openspec/specs/platform/spec.md`
+- [x] Archive the change
       (`git mv openspec/changes/release-automation openspec/changes/archive/<date>-release-automation/`
       + update links)
-- [ ] Roadmap updated per owner direction (open point 7: M8 milestone row per the M7
+- [x] Roadmap updated per owner direction (open point 7: M8 milestone row per the M7
       precedent — confirm wording at finale)
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Deferred (explicitly not in this change)
 
