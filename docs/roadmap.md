@@ -5,8 +5,9 @@ This file is the **only** place where project status is recorded.
 **Current status: M1, M2 and M3 complete.** Milestones become binding through the
 OpenSpec workflow (propose → apply → archive). The first three OpenSpec changes (M1 core
 server & identity, M2 web gallery, M3 sharing) are complete and archived — see the
-milestone table. M4 (collaboration & sync) is planned — see the milestone table and
-the open decisions below (OQ-1, OQ-8).
+milestone table. M4 (collaboration & sync) is planned — see the milestone table and the
+open decisions below (OQ-1, OQ-8). A bearer API key authentication migration (ADR-012,
+proposed M3.5) reworks the shipped M1 request-signing mechanism before M4 builds on it.
 
 ## Milestones
 
@@ -15,6 +16,7 @@ the open decisions below (OQ-1, OQ-8).
 | M1: Core server & identity | Rust HTTP API skeleton, PostgreSQL schema and migrations, device key generation/verification, owner enrollment, device pairing (single-use, short-lived codes), key revocation, owner key recovery flow | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m1-core-server-identity/proposal.md) |
 | M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m2-web-gallery/proposal.md) |
 | M3: Sharing | Share management (change tier/expiration, contribution counts), guest contribution lifecycle (in-session guest edit/delete, owner moderation with tombstones), photo removal for live shares; desktop Share dialog (Lumenark repo) and catalog feedback sync (M4) excluded | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-sharing/proposal.md) |
+| M3.5: Bearer API key auth | Replace ed25519-v1 request signing with client-generated bearer API keys (ADR-012): auth middleware, enrollment/pairing/recovery request shapes, hash-only key storage, CLI, all signed-request tests, `docs/api.md` auth section | 📋 Planned — proposed 2026-12-27 |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | 📋 Planned |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📋 Planned |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📋 Planned |
