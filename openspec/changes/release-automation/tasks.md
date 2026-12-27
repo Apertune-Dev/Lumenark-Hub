@@ -25,11 +25,11 @@ branches, merged in order. No implementation before this change is approved and 
 
 ## Slice 2 — Registry publishing + docs (design §3, §8)
 
-- [ ] Image job: build from `Containerfile`, push to `ghcr.io/apertune-dev/lumenark-hub`
+- [x] Image job: build from `Containerfile`, push to `ghcr.io/apertune-dev/lumenark-hub`
       with the version tag (+ `latest` for full releases, per open points 2/3/5)
 - [ ] Dry run: test-tag image pushed, pulls successfully, carries NOTICE; clean up
-- [ ] `docs/deployment.md`: published-image quickstart (`podman pull ghcr.io/...`)
-- [ ] `README.md`: install section points to releases page + ghcr
+- [x] `docs/deployment.md`: published-image quickstart (`podman pull ghcr.io/...`)
+- [x] `README.md`: install section points to releases page + ghcr
 - [ ] All five checks green
 
 ## Slice 3 — Finale
