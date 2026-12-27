@@ -14,7 +14,7 @@ table. M3 (sharing) is proposed and awaiting review — see the milestone table.
 | M1: Core server & identity | Rust HTTP API skeleton, PostgreSQL schema and migrations, device key generation/verification, owner enrollment, device pairing (single-use, short-lived codes), key revocation, owner key recovery flow | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m1-core-server-identity/proposal.md) |
 | M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m2-web-gallery/proposal.md) |
 | M3: Sharing | Share management (change tier/expiration, contribution counts), guest contribution lifecycle (in-session guest edit/delete, owner moderation with tombstones), photo removal for live shares; desktop Share dialog (Lumenark repo) and catalog feedback sync (M4) excluded | 📝 Proposal in review — [change](../openspec/changes/m3-sharing/proposal.md) |
-| M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection | 📋 Planned |
+| M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | 📋 Planned |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📋 Planned |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📋 Planned |
 
@@ -30,6 +30,7 @@ affected milestone starts:
 | ID | Decision | Blocks |
 |---|---|---|
 | OQ-1 | Original-file sync between collaborators (default off) | M4 |
+| OQ-8 | Collaboration file-request authorization, cache-TTL configurability, offline-holder behavior, project entry after file TTL expiry (baseline decided in ADR-011) | M4 |
 
 Decided since the initial draft (recorded as ADRs): guest contributions are per-author
 annotations synced to the owner (ADR-007); shares are live views of their source

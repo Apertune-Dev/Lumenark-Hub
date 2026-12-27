@@ -18,9 +18,11 @@ what was tried before.
 | [008](008-shares-are-live-views.md) | A share is a live view of its source folder, project, or collection; membership changes propagate | Accepted |
 | [009](009-gallery-server-rendered-rust-templates.md) | Gallery is server-rendered HTML from Rust templates; no TypeScript SPA or node toolchain | Accepted |
 | [010](010-rendition-storage-local-filesystem.md) | Renditions are uploaded pre-rendered by the Lumenark app and stored on the local filesystem behind a trait; S3-compatible storage later | Accepted |
+| [011](011-collaboration-file-lifecycle.md) | Collaboration files: deletion notices clean up local edits but never delete remote files; files live in TTL caches (default 1 day) and are re-fetchable on demand via Hub store-and-forward | Accepted |
 
-ADR-009 and ADR-010 were accepted with the M2 web-gallery change on 2026-12-27.
+ADR-009 and ADR-010 were accepted with the M2 web-gallery change on 2026-12-27;
+ADR-011 was accepted on 2026-12-27 while refining the M4 collaboration file model.
 Open decisions that still need an ADR are listed in
-[../roadmap.md](../roadmap.md#open-decisions) (original-file sync only; share
-passwords, expiration policy, downloads/watermarking, and notifications were
-decided on 2026-12-27 — see [../requirements.md](../requirements.md) §7).
+[../roadmap.md](../roadmap.md#open-decisions) (original-file sync and collaboration
+file-request details; share passwords, expiration policy, downloads/watermarking, and
+notifications were decided on 2026-12-27 — see [../requirements.md](../requirements.md) §7).

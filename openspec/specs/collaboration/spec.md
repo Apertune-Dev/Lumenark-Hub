@@ -75,16 +75,61 @@ synced SHALL remain, attributed to them.
 - **THEN** previously synced changes SHALL remain visible with the removed collaborator's
   attribution
 
-### Requirement: Project and Photo Deletion
+### Requirement: Project Deletion
 
-Deleting a project or removing a photo from a shared project SHALL propagate as tombstone
-change records to all collaborators. Local original files SHALL NOT be modified or
-deleted on any client.
+Deleting a project SHALL propagate as tombstone change records to all collaborators.
+Local original files SHALL NOT be modified or deleted on any client.
 
-#### Scenario: Owner removes a photo from the project
-- **WHEN** the owner removes a photo from a collaborative project
+#### Scenario: Owner deletes a project
+- **WHEN** the owner deletes a collaborative project
 - **THEN** collaborators SHALL receive the tombstone on their next sync
 - **THEN** no client's original files SHALL be modified
+
+### Requirement: Photo Deletion Notices
+
+When a photo is deleted on one machine, the deletion SHALL propagate to collaborators as
+a change record, but no machine SHALL delete another machine's files by command
+(ADR-011). On receiving a photo deletion notice, a collaborator's application SHALL
+delete its local edits and metadata for that photo — resetting it to the pristine
+original — while keeping the photo in the project and keeping the file until its
+collaboration file cache TTL expires.
+
+#### Scenario: Owner deletes a photo on their machine
+- **WHEN** the owner deletes a photo in a collaborative project
+- **THEN** collaborators SHALL receive the deletion notice on their next sync
+- **THEN** each collaborator's local edits and metadata for that photo SHALL be deleted
+- **THEN** the photo SHALL remain in the collaborators' projects
+- **THEN** no file SHALL be deleted on any machine by the notice
+
+#### Scenario: Local file deletion stays local
+- **WHEN** a user deletes a photo file on their own machine
+- **THEN** other machines' copies of that file SHALL NOT be deleted
+
+### Requirement: Collaboration File Cache TTL
+
+Files received for collaboration SHALL be kept locally for a cache TTL whose default is
+1 day (ADR-011). At TTL expiry the local file SHALL be deleted; the file SHALL remain
+re-fetchable on demand from a machine that still holds it (see On-Demand File Requests).
+Expiration-based deletion SHALL apply to collaboration files only — share expiration
+SHALL NOT delete Hub-held renditions (sharing spec unchanged).
+
+#### Scenario: Cache TTL expires
+- **WHEN** a collaboration file's cache TTL passes on a machine
+- **THEN** the local file SHALL be deleted
+- **THEN** the photo's metadata and project membership SHALL be unaffected
+- **THEN** the file SHALL be re-requestable later via the Hub
+
+### Requirement: On-Demand File Requests
+
+A machine SHALL be able to request a file it needs from the Hub, which SHALL fetch it
+from a machine that holds it and deliver it to the requester (store-and-forward,
+ADR-011). File bytes transit the Hub.
+
+#### Scenario: Machine requests a file another machine holds
+- **WHEN** a machine needs a file that another machine holds
+- **THEN** it SHALL request the file from the Hub
+- **THEN** the Hub SHALL fetch the file from a machine that holds it (when that machine
+  is online) and deliver it to the requester
 
 ### Requirement: Edit-Graph Version Compatibility
 
