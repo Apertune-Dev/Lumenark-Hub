@@ -2,12 +2,12 @@
 
 This file is the **only** place where project status is recorded.
 
-**Current status: M1–M9 complete; all milestones are implemented on `main` and their
+**Current status: M1–M10 complete; all milestones are implemented on `main` and their
 OpenSpec changes are archived.**
 Milestones become binding through the
-OpenSpec workflow (propose → apply → archive). All eight OpenSpec changes (M1 core
-server & identity, M2 web gallery, M3 sharing, M3.5 bearer API key auth, M4 collaboration
-& sync, M5 conflict resolution, M6 packaging & docs, M7 change notifications) are complete and archived — see the
+OpenSpec workflow (propose → apply → archive). All OpenSpec changes — M1 core
+server & identity through M10 push serialization & stream connections, plus the
+photo-removal file-deletion fix — are complete and archived; see the
 milestone table. M3.5
 (bearer API key auth, ADR-012) replaced the shipped request-signing mechanism before M4
 built on it. M4 (collaboration & sync) delivered Hub-side collaborative projects,
@@ -58,13 +58,15 @@ desktop-app scope, coordinated in the Lumenark repository.
 | M7: Change notifications | Server-initiated SSE hint channel (`GET /api/v1/events`): collaborators pull immediately on another client's edit instead of waiting for the next scheduled poll; hints only (project id + head seq, never payloads), membership-filtered at send time, pull stays authoritative, offline-first preserved | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-change-notifications/proposal.md) |
 | M8: Release automation | Tag-triggered CI release pipeline (`.github/workflows/release.yml`) gating on the five checks, GitHub releases with package artifacts built by the repo's own script, container image published to `ghcr.io/apertune-dev/lumenark-hub`, deployment/versioning docs updated (PRs #55, #56, #67) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-release-automation/proposal.md) |
 | M9: Desktop client support | The contract the Lumenark desktop client builds against: invitation join with own identity + Hub-owner distinction, member roles (view / comment+rate / edit) checked at push time, per-key rate limits + 32 MiB push cap, targeted event hints (file_requested / file_ready / membership / feedback), rendition cache busting + one format per photo, recovery-code renewal + owner rotation, H8 file lifecycle (no automatic deletion, opt-in `propagate_file_deletion`, `membership_ended`, TTL deprecated — ADR-013) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-desktop-client-support/proposal.md) |
+| M10: Push serialization & stream connections | Correctness/availability fix reported by the Lumenark desktop-app agent (finding H9): all change-log and membership writers serialize on the project row lock (`SELECT … FOR UPDATE`) — seq values commit in assignment order so pulls never skip an accepted change, the conflict check runs inside the locked transaction so simultaneous same-field pushes yield one accepted + one conflict, and deletion/authorization writers take the same lock; event streams no longer hold pool connections (acquire/release per database touch) so open streams cannot exhaust `max_connections(5)` and block API traffic | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-push-serialization-stream-connections/proposal.md) |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
 M4–M5 deliver collaboration and sync (COLLAB, SYNC); M6 delivers platform and packaging
 requirements (platform spec, SEC, REL, COMP); M7 delivers near-real-time change
 propagation (sync spec, server change notifications); M8 delivers automated release
 publishing (platform spec); M9 delivers the desktop-client contract (identity,
-collaboration, platform, sync, and web-gallery specs).
+collaboration, platform, sync, and web-gallery specs); M10 delivers push
+serialization and stream connection bounds (sync spec).
 
 ## Open decisions
 
@@ -104,7 +106,7 @@ the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
-- M1–M9 are complete on `main`; all OpenSpec changes are archived. One follow-up
+- M1–M10 are complete on `main`; all OpenSpec changes are archived. One follow-up
   remains outside the repo: the owner still needs to flip the
   `ghcr.io/apertune-dev/lumenark-hub` package visibility to public in org package
   settings so the release dry run's image pull can be verified and the throwaway
