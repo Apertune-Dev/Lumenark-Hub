@@ -15,8 +15,10 @@ python unittests) must be green before each PR.
   `docs/dependencies.md` against its published `.crate` manifest
   (maud 0.28.0 + maud_macros 0.28.0, both MIT OR Apache-2.0; askama 0.16.1
   evaluated as license-compatible but not chosen)
-- [ ] If Hub-side dimension validation is implemented: license review for the `image`
+- [x] If Hub-side dimension validation is implemented: license review for the `image`
   crate recorded the same way (otherwise mark this task done as "not used")
+  — **not used**: dimensions are client-declared query parameters (ADR-010);
+  no `image` crate was added
 
 ## Data model and storage
 
@@ -55,9 +57,11 @@ python unittests) must be green before each PR.
 
 ## Verification and docs
 
-- [ ] End-to-end HTTP tests with real signatures: upload → share → guest views →
-  guest comments → expired (410) → revoked (404)
-- [ ] `docs/api.md` extended with the gallery/share/contribution endpoints;
+- [x] End-to-end HTTP tests with real signatures: upload → share → guest views →
+  guest comments → expired (410) → revoked (404) — plus the complete
+  owner-to-guest journey in `tests/journey.rs` and a live smoke test against
+  the real binary (fresh PostgreSQL, filesystem storage, CLI-signed requests)
+- [x] `docs/api.md` extended with the gallery/share/contribution endpoints;
   `docs/roadmap.md` M2 row updated
-- [ ] All five checks green; change archived to
-  `openspec/changes/archive/<date>-m2-web-gallery/` and roadmap M2 row set to Done
+- [x] All five checks green; change archived to
+  `openspec/changes/archive/2026-12-27-m2-web-gallery/` and roadmap M2 row set to Done

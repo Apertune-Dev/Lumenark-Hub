@@ -208,3 +208,15 @@ design of record.
   contribution limiter is keyed by `IP:token` (default 30/min). Audit
   actions: `comment.add` (target = comment id), `rating.set` /
   `color_tag.set` (target = photo id), guest actor = null.
+- **Slice 5 (finale).** The complete journey test (`tests/journey.rs`) covers the
+  whole vertical slice in one narrative: enroll → collection → photo → rendition →
+  share → guest grid/detail → guest comment + rating (form-encoded) → thread
+  rendering → audit trail → expiration (410) → fresh share → revocation (404).
+  A live smoke test against the real binary (fresh PostgreSQL, filesystem
+  storage, CLI-signed requests, guest form post) verified env config, migrations,
+  and storage wiring end to end. It also confirmed the per-IP rate limiter
+  returns 429 under load and exposed a CLI limitation: `std::env::args()`
+  panics on non-UTF-8 arguments, so binary request bodies cannot be signed
+  via `--body` — the CLI gained a binary-safe `--body-file <path>` option. The change is archived to
+  `openspec/changes/archive/2026-12-27-m2-web-gallery/`; README status and the
+  roadmap are updated.
