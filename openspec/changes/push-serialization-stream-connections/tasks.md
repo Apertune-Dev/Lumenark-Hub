@@ -6,16 +6,16 @@ is approved and merged (ADR-002).
 
 ## Slice 1 — Serialized project pushes (design §1–§4)
 
-- [ ] `db::lock_project_row` (`SELECT … FOR UPDATE`); `push_changes` begins the
+- [x] `db::lock_project_row` (`SELECT … FOR UPDATE`); `push_changes` begins the
       transaction, takes the lock first, then plans (conflict check) and inserts
       inside it (design §3)
-- [ ] `delete_project` takes the same lock before writing its tombstone
-- [ ] Authorization writers take the same lock (open point 2 — only if approved:
-      role change, removal, leave, join/redeem)
-- [ ] Tests: two simultaneous pushes of the same record+field → exactly one
+- [x] `delete_project` takes the same lock before writing its tombstone
+- [x] Authorization writers take the same lock (open point 2 approved: role change,
+      removal, leave, join/redeem)
+- [x] Tests: two simultaneous pushes of the same record+field → exactly one
       accepted and one conflict; a pull during many parallel pushes receives
       every accepted change with no cursor gaps; deletion vs push serialization
-- [ ] Existing push/conflict/idempotency suites keep passing; all five checks
+- [x] Existing push/conflict/idempotency suites keep passing; all five checks
       green
 
 ## Slice 2 — Event streams do not hold database connections (design §5–§6)

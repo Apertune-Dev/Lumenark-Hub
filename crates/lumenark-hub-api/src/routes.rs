@@ -1372,6 +1372,12 @@ async fn delete_project(
         .await?
         .unwrap_or_default();
     let mut tx = conn.begin().await?;
+    // Push-serialization change (design §3): same project row lock as
+    // push_changes, so a deletion serializes with in-flight pushes and the
+    // tombstone is ordered consistently with them.
+    if !db::lock_project_row(&mut tx, project_id).await? {
+        return Err(not_found("project"));
+    }
     db::soft_delete_project(&mut tx, project_id).await?;
     // Hub-originated record: the Hub clock supplies client_timestamp.
     let tombstone = db::NewProjectChange {
@@ -1525,16 +1531,22 @@ async fn remove_project_collaborator(
     if target.user_id == project.owner_user_id {
         return Err(ApiError::bad_request("the owner's keys cannot be removed"));
     }
-    if !db::remove_collaborator(&mut conn, project_id, target_key_id).await? {
+    // Push-serialization change (design §3, open point 2): authorization
+    // writers take the same project row lock as pushes, so a removal
+    // serializes with in-flight pushes.
+    let mut tx = conn.begin().await?;
+    db::lock_project_row(&mut tx, project_id).await?;
+    if !db::remove_collaborator(&mut tx, project_id, target_key_id).await? {
         return Err(not_found("collaborator"));
     }
     db::record_audit(
-        &mut conn,
+        &mut tx,
         Some(key_id),
         "project_collaborator_removed",
         Some(target_key_id),
     )
     .await?;
+    tx.commit().await?;
     // H5: hint to the removed user, so their clients learn access ended.
     events::publish(
         &state,
@@ -1566,16 +1578,22 @@ async fn update_collaborator_role(
     if target.user_id == project.owner_user_id {
         return Err(ApiError::bad_request("the owner's role cannot be changed"));
     }
-    if db::set_collaborator_role(&mut conn, project_id, target.user_id, role.as_str()).await? == 0 {
+    // Push-serialization change (design §3, open point 2): same project row
+    // lock as pushes, so a role change serializes with in-flight pushes
+    // (a push reads its role under the lock).
+    let mut tx = conn.begin().await?;
+    db::lock_project_row(&mut tx, project_id).await?;
+    if db::set_collaborator_role(&mut tx, project_id, target.user_id, role.as_str()).await? == 0 {
         return Err(not_found("collaborator"));
     }
     db::record_audit(
-        &mut conn,
+        &mut tx,
         Some(key_id),
         "project_collaborator_role_changed",
         Some(target_key_id),
     )
     .await?;
+    tx.commit().await?;
     // H5: hint to the affected user (role changed).
     events::publish(
         &state,
@@ -1604,16 +1622,21 @@ async fn leave_project(
             "the owner cannot leave their own project",
         ));
     }
-    if !db::remove_collaborator(&mut conn, project_id, key_id).await? {
+    // Push-serialization change (design §3, open point 2): same project row
+    // lock as pushes, so leaving serializes with in-flight pushes.
+    let mut tx = conn.begin().await?;
+    db::lock_project_row(&mut tx, project_id).await?;
+    if !db::remove_collaborator(&mut tx, project_id, key_id).await? {
         return Err(not_found("membership"));
     }
     db::record_audit(
-        &mut conn,
+        &mut tx,
         Some(key_id),
         "project_member_left",
         Some(project_id),
     )
     .await?;
+    tx.commit().await?;
     // H5: hint to the departing user's other streams.
     events::publish(
         &state,
@@ -2056,14 +2079,25 @@ async fn push_changes(
         return Err(ApiError::bad_request("base_cursor must be >= 0"));
     }
     let mut conn = state.pool.acquire().await?;
+    // Push-serialization change (design §3): the transaction begins first
+    // and locks the project row before any conflict check or insert, so all
+    // change-log writers of this project serialize and sequence numbers
+    // commit in assignment order (a pull can never observe a higher seq
+    // while a lower one is uncommitted). Authorization is read under the
+    // lock (design §7): a removal or role change that committed before this
+    // lock is honored here, and one that comes later waits for this push.
+    let mut tx = conn.begin().await?;
+    if !db::lock_project_row(&mut tx, project_id).await? {
+        return Err(not_found("project"));
+    }
     // Authorization before any per-change work (404, no existence leak).
-    let project = member_project(&mut conn, key_id, project_id).await?;
-    let key = authed_key(&mut conn, key_id).await?;
+    let project = member_project(&mut tx, key_id, project_id).await?;
+    let key = authed_key(&mut tx, key_id).await?;
     // H3: the caller's role is read at push time; the owner has all rights.
     let caller_role = if project.owner_user_id == key.user_id {
         None
     } else {
-        let role = db::member_role(&mut conn, project_id, key.user_id)
+        let role = db::member_role(&mut tx, project_id, key.user_id)
             .await?
             .ok_or_else(|| ApiError::internal("membership role missing"))?;
         Some(
@@ -2071,7 +2105,7 @@ async fn push_changes(
                 .ok_or_else(|| ApiError::internal("unknown membership role"))?,
         )
     };
-    let display_name = db::find_user_display_name(&mut conn, key.user_id)
+    let display_name = db::find_user_display_name(&mut tx, key.user_id)
         .await?
         .unwrap_or_default();
 
@@ -2079,7 +2113,7 @@ async fn push_changes(
     for c in &req.changes {
         plans.push(
             plan_push_change(
-                &mut conn,
+                &mut tx,
                 project_id,
                 req.base_cursor,
                 key_id,
@@ -2093,7 +2127,6 @@ async fn push_changes(
     }
 
     let mut results = Vec::with_capacity(plans.len());
-    let mut tx = conn.begin().await?;
     for plan in plans {
         results.push(match plan {
             PushPlan::Accept(change) => {
