@@ -223,6 +223,10 @@ pub fn router(state: AppState) -> Router {
     // Body limit for relay uploads, captured before state moves into the
     // router (M4 slice 4).
     let relay_limit = state.max_file_relay_bytes;
+    // Body limit for rendition uploads, captured before state moves into
+    // the router (M6 slice 1): axum's default 2 MiB would otherwise
+    // reject uploads the configured cap allows.
+    let rendition_limit = state.max_rendition_bytes;
     let public = Router::new()
         .route("/enroll", post(enroll))
         .route("/pair", post(pair))
@@ -240,7 +244,14 @@ pub fn router(state: AppState) -> Router {
         .route("/audit", get(list_audit))
         .route("/collections", post(create_collection))
         .route("/collections/{id}/photos", post(create_photo))
-        .route("/photos/{id}/rendition", put(upload_rendition))
+        // M6 slice 1 (design §1a): the rendition route carries its own
+        // body limit (web-sized images can exceed axum's 2 MiB default);
+        // the handler's own size check remains the authoritative cap.
+        .route(
+            "/photos/{id}/rendition",
+            put(upload_rendition)
+                .layer(axum::extract::DefaultBodyLimit::max(rendition_limit)),
+        )
         .route("/photos/{id}", delete(delete_photo))
         .route("/shares", post(create_share).get(list_shares))
         .route("/shares/{id}", delete(revoke_share).patch(patch_share))
