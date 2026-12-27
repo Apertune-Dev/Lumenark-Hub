@@ -135,6 +135,19 @@ impl TestClient {
         (client, code, store)
     }
 
+    /// Build a client with TLS peer enforcement on/off (M6 slice 2
+    /// middleware matrix tests).
+    pub async fn with_require_tls(pool: PgPool, require_tls: bool) -> (Self, String) {
+        let state = AppState::new(
+            pool,
+            1000,
+            Arc::new(MemoryStore::default()),
+            10 * 1024 * 1024,
+        )
+        .with_require_tls(require_tls);
+        Self::enroll_with(state).await
+    }
+
     async fn enroll_with(state: AppState) -> (Self, String) {
         let app = router(state);
         let api_key = generate_api_key();

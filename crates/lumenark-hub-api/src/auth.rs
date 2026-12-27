@@ -1,5 +1,5 @@
-//! Bearer API key authentication and rate limiting middleware
-//! (M1 design §8; M3.5/ADR-012 design §6).
+//! Bearer API key authentication, rate limiting, and TLS peer enforcement
+//! middleware (M1 design §8; M3.5/ADR-012 design §6; M6 slice 2/OQ-14).
 
 use axum::extract::{ConnectInfo, Request, State};
 use axum::http::{HeaderMap, StatusCode, header};
@@ -77,4 +77,32 @@ async fn authenticate(state: &AppState, api_key: &str) -> Result<Uuid, ApiError>
         .await
         .map_err(|_| ApiError::unauthorized("invalid or revoked API key"))?;
     Ok(key.id)
+}
+
+/// TLS peer enforcement (M6 slice 2, OQ-14, design §2). When
+/// `AppState.require_tls` is on, a request whose peer address is present
+/// and NOT loopback is refused with 426 `tls_required` — plain HTTP is
+/// only accepted from localhost, so operators terminate TLS at a
+/// same-host reverse proxy (Caddy/nginx) whose upstream connections
+/// arrive from loopback. Requests without peer info (in-process tests)
+/// and loopback peers pass; `HUB_REQUIRE_TLS=0` disables the check.
+pub async fn require_tls(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    if !state.require_tls {
+        return next.run(request).await;
+    }
+    let non_loopback_peer = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| !addr.ip().is_loopback())
+        .unwrap_or(false);
+    if non_loopback_peer {
+        return ApiError::new(
+            StatusCode::UPGRADE_REQUIRED,
+            "tls_required",
+            "TLS required for non-localhost connections; terminate TLS at a same-host \
+             reverse proxy or bind to localhost",
+        )
+        .into_response();
+    }
+    next.run(request).await
 }
