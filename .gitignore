@@ -13,3 +13,6 @@ Thumbs.db
 .idea/
 *.swp
 *.swo
+
+# Package build output (M6 slice 5)
+/out/

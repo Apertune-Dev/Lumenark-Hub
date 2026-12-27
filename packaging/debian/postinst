@@ -1,0 +1,26 @@
+#!/bin/sh
+# postinst for the lumenark-hub .deb (M6 slice 5; built by
+# scripts/build-packages.sh with plain dpkg-deb, so no debhelper magic).
+set -e
+
+case "$1" in
+  configure)
+    # Dedicated non-root service user (platform spec hardening).
+    if ! getent passwd hub >/dev/null; then
+      useradd --system --home-dir /var/lib/lumenark-hub \
+        --shell /usr/sbin/nologin hub || true
+    fi
+    mkdir -p /var/lib/lumenark-hub
+    chown hub:hub /var/lib/lumenark-hub || true
+    chmod 0750 /var/lib/lumenark-hub || true
+    if command -v deb-systemd-helper >/dev/null; then
+      deb-systemd-helper unmask lumenark-hub.service >/dev/null || true
+      deb-systemd-helper enable lumenark-hub.service >/dev/null || true
+    fi
+    systemctl daemon-reload >/dev/null 2>&1 || true
+    echo "lumenark-hub: edit /etc/lumenark-hub/hub.env, then run:"
+    echo "  sudo systemctl enable --now lumenark-hub"
+    ;;
+esac
+
+exit 0

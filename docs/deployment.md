@@ -2,8 +2,8 @@
 
 Operating Lumenark Hub (platform spec: two deployment modes, TLS required for
 non-localhost connections, M6). This document covers the **container** mode
-(compose and Quadlet) and TLS termination; the bare-metal package install
-section is added with the .deb/.rpm packages (M6 slice 5).
+(compose and Quadlet), TLS termination, and the **bare-metal** package
+install (.deb/.rpm, M6 slice 5).
 
 State lives in two places — the PostgreSQL database and the data directory
 (`renditions/`, `relay/`). Back both up: see [backup-restore.md](backup-restore.md).
@@ -195,6 +195,57 @@ All configuration is environment-only; the container image sets
 | `HUB_MAX_FILE_RELAY_BYTES` | `536870912` (512 MiB) | File-relay upload cap (originals are large) |
 | `HUB_FILE_REQUEST_TTL_SECONDS` | `604800` (7 days) | Stale file-request TTL for housekeeping |
 | `HUB_REQUIRE_TLS` | `1` | `0` disables plain-HTTP refusal for non-loopback peers |
+
+## Bare metal (.deb / .rpm packages)
+
+Built by `scripts/build-packages.sh` (M6 slice 5, OQ-16) into `./out/`:
+`lumenark-hub_<version>_amd64.deb` (dpkg-deb) and
+`lumenark-hub-<version>-1.*.x86_64.rpm` (rpmbuild). Both lay out the same
+filesystem and run as a dedicated non-root `hub` user with a hardened
+systemd unit:
+
+```
+/usr/lib/lumenark-hub/hub                   release binary
+/usr/lib/systemd/system/lumenark-hub.service
+/usr/share/doc/lumenark-hub/{NOTICE,LICENSE}
+/etc/lumenark-hub/hub.env                   example config (conffile)
+/var/lib/lumenark-hub/                      state dir (hub:hub, 0750)
+```
+
+**Required components:** Linux x86_64 with systemd; PostgreSQL ≥ 16 (the
+same major as the compose image); network access to the database.
+
+**Debian/Ubuntu:**
+
+```bash
+sudo dpkg -i out/lumenark-hub_0.1.0_amd64.deb     # or: sudo apt install ./out/lumenark-hub_0.1.0_amd64.deb
+sudo -u postgres createuser hub                     # database role
+sudo -u postgres createdb -O hub lumenark_hub       # database
+sudoedit /etc/lumenark-hub/hub.env                  # set HUB_DATABASE_URL
+sudo systemctl enable --now lumenark-hub
+```
+
+**Fedora/RHEL:**
+
+```bash
+sudo dnf install ./out/lumenark-hub-0.1.0-1.*.x86_64.rpm
+sudo -u postgres createuser hub
+sudo -u postgres createdb -O hub lumenark_hub
+sudoedit /etc/lumenark-hub/hub.env
+sudo systemctl enable --now lumenark-hub
+```
+
+The package creates the `hub` system user and enables the unit but does
+**not** start it — the example `hub.env` must be edited first. The unit
+reads `EnvironmentFile=/etc/lumenark-hub/hub.env`, runs
+`ExecStart=/usr/lib/lumenark-hub/hub` as `User=hub`, and keeps
+`ProtectSystem=strict` with write access only to the state directory.
+Stops are graceful (SIGTERM drains in-flight requests). TLS: keep
+`HUB_BIND_ADDR=127.0.0.1:8080` and put a same-host proxy in front, or bind
+the LAN address with the default `HUB_REQUIRE_TLS=1` — see
+[TLS termination](#tls-termination). Back up the database **and**
+`/var/lib/lumenark-hub` per [backup-restore.md](backup-restore.md).
+Logs: `journalctl -u lumenark-hub`.
 
 ## Monitoring and logs
 

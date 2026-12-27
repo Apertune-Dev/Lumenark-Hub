@@ -2,10 +2,12 @@
 
 This file is the **only** place where project status is recorded.
 
-**Current status: M1, M2, M3, M3.5, M4 and M5 complete.** Milestones become binding through the
-OpenSpec workflow (propose → apply → archive). The first six OpenSpec changes (M1 core
+**Current status: M1, M2, M3, M3.5, M4, M5 and M6 complete — the Hub roadmap is done.**
+Milestones become binding through the
+OpenSpec workflow (propose → apply → archive). All seven OpenSpec changes (M1 core
 server & identity, M2 web gallery, M3 sharing, M3.5 bearer API key auth, M4 collaboration
-& sync, M5 conflict resolution) are complete and archived — see the milestone table. M3.5
+& sync, M5 conflict resolution, M6 packaging & docs) are complete and archived — see the
+milestone table. M3.5
 (bearer API key auth, ADR-012) replaced the shipped request-signing mechanism before M4
 built on it. M4 (collaboration & sync) delivered Hub-side collaborative projects,
 invitations, change log with sync cursors, idempotent push/pull, baseline snapshots,
@@ -15,10 +17,15 @@ and archived — overwrite resolutions via a push marker, outcome reports for th
 non-storing outcomes, stateless conflict state with audit-logged detections and
 resolutions, a resolution marker column, and a project-scoped audit view; its design
 questions (OQ-9…OQ-13) were decided on 2026-12-27. The confirmation dialog UX itself
-remains Lumenark-app scope. M6 (packaging & docs) is proposed — see the
-[milestone table](#milestones) and the
-[change proposal](../openspec/changes/m6-packaging-docs/proposal.md); its design
-questions (OQ-14…OQ-18) were decided on 2026-12-27.
+remains Lumenark-app scope. M6 (packaging & docs) is complete
+and archived — rendition body-limit fix and `auth_nonces` drop (OQ-18), TLS peer
+enforcement with 426 `tls_required` plus a public `/api/v1/version` endpoint
+(OQ-14, OQ-17), a generated `NOTICE` with drift checks, versioning and
+backup/restore docs, a pinned multi-stage Containerfile with compose and Quadlet
+units (OQ-15), .deb/.rpm packages with a hardened systemd unit (OQ-16), and
+deployment docs with Caddy/nginx TLS examples; its design questions
+(OQ-14…OQ-18) were decided on 2026-12-27. Remaining work is Lumenark
+desktop-app scope, coordinated in the Lumenark repository.
 
 ## Milestones
 
@@ -30,7 +37,7 @@ questions (OQ-14…OQ-18) were decided on 2026-12-27.
 | M3.5: Bearer API key auth | Replace ed25519-v1 request signing with client-generated bearer API keys (ADR-012): auth middleware, enrollment/pairing/recovery request shapes, hash-only key storage, CLI, all signed-request tests, `docs/api.md` auth section | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-5-bearer-auth/proposal.md) |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m4-collaboration-sync/proposal.md) |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m5-conflict-resolution/proposal.md) |
-| M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📝 Proposal in review — [change](../openspec/changes/m6-packaging-docs/proposal.md) |
+| M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m6-packaging-docs/proposal.md) |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
 M4–M5 deliver collaboration and sync (COLLAB, SYNC); M6 delivers platform and packaging
@@ -44,7 +51,7 @@ affected milestone starts:
 None currently — OQ-1 and OQ-8 were decided on 2026-12-27 (recorded in
 [`requirements.md`](requirements.md) §7) and unblocked M4; OQ-9…OQ-13 were decided on
 2026-12-27 with the M5 proposal and unblocked M5; OQ-14…OQ-18 were decided on
-2026-12-27 with the M6 proposal and unblock M6.
+2026-12-27 with the M6 proposal and unblocked M6.
 
 Decided since the initial draft (recorded as ADRs): guest contributions are per-author
 annotations synced to the owner (ADR-007); shares are live views of their source
@@ -74,8 +81,10 @@ the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
-- M1–M5 are complete on `main`; M6 requirements remain unverified
-  against running code.
+- M1–M6 are complete on `main`; the Hub roadmap is done. Explicitly deferred
+  (archived M6 change, "Deferred" section): registry publishing / CI release
+  pipelines for images and packages, built-in TLS termination (decided against,
+  OQ-14), Hub-to-hub federation, mobile apps, telemetry.
 - The Lumenark desktop app does not yet expose the Share dialog, Hub connection settings,
   conflict resolution dialog, or the "adopt guest rating/label" action (ADR-007) — those
   are Lumenark-side changes that must be coordinated with the Lumenark repository and its
