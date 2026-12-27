@@ -105,6 +105,9 @@ pub async fn enroll(
         return Err(IdentityError::AlreadyEnrolled);
     }
     let user_id = db::create_user(&mut tx).await?;
+    // The first enrolled user is the Hub owner (desktop-client-support
+    // slice 2, H1); users created by invitation join are not.
+    db::set_hub_owner(&mut tx, user_id, true).await?;
     let key_id = db::add_device_key_with_hash(
         &mut tx,
         user_id,
@@ -298,6 +301,90 @@ pub async fn create_project_invite_code(
     .await?;
     tx.commit().await?;
     Ok(code)
+}
+
+/// Result of a successful project invitation join (desktop-client-support
+/// slice 2, H1): the new user's first device key and the project.
+#[derive(Debug)]
+pub struct JoinedProject {
+    pub key_id: Uuid,
+    pub project_id: Uuid,
+}
+
+/// Join a project with an invite code as a NEW identity (desktop-client-
+/// support slice 2, H1): validate the code like `redeem_project_invite_code`,
+/// then — in one transaction — create the user and their first device key,
+/// set the display name, claim the code, add the membership, and audit.
+/// The code claim is atomic, so exactly one of two simultaneous joins with
+/// one code succeeds (the loser's transaction rolls back, including the
+/// newly created user and key). Clients that already hold a key use
+/// `redeem_project_invite_code` instead.
+pub async fn join_project_with_invite_code(
+    conn: &mut PgConnection,
+    code: &str,
+    api_key: &str,
+    label: &str,
+    display_name: &str,
+) -> Result<JoinedProject, IdentityError> {
+    let key_bytes = check_api_key(api_key)?;
+    let mut tx = conn.begin().await?;
+    let row = db::find_project_invite_code(&mut tx, &code_hash(code))
+        .await?
+        .ok_or(IdentityError::InvalidInviteCode)?;
+    if row.attempts >= MAX_PAIRING_ATTEMPTS {
+        return Err(IdentityError::TooManyAttempts);
+    }
+    if row.redeemed_by_key_id.is_some() {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    if row.expires_at <= Utc::now() {
+        db::record_invite_failure(&mut tx, row.id).await?;
+        tx.commit().await?;
+        return Err(IdentityError::InviteCodeExpired);
+    }
+    let project = db::find_project(&mut tx, row.project_id)
+        .await?
+        .ok_or(IdentityError::InvalidInviteCode)?;
+    if project.deleted_at.is_some() {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    // The key must be fresh: reusing a registered key would violate the
+    // key-hash uniqueness constraint.
+    if db::find_device_key_by_hash(&mut tx, &api_key_hash(&key_bytes))
+        .await?
+        .is_some()
+    {
+        return Err(IdentityError::InvalidApiKey);
+    }
+    // New identity: a user that is not the Hub owner, with their first key.
+    let user_id = db::create_user(&mut tx).await?;
+    let key_id = db::add_device_key_with_hash(
+        &mut tx,
+        user_id,
+        &api_key_hash(&key_bytes),
+        label,
+        "bearer-v1",
+    )
+    .await?;
+    db::set_user_display_name(&mut tx, user_id, display_name).await?;
+    // Claim atomically; a racing join that loses the claim rolls back the
+    // user and key created above.
+    if !db::claim_project_invite_code(&mut tx, row.id, key_id).await? {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    db::add_collaborator(&mut tx, row.project_id, key_id, user_id).await?;
+    db::record_audit(
+        &mut tx,
+        Some(key_id),
+        "project.member_join",
+        Some(row.project_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(JoinedProject {
+        key_id,
+        project_id: row.project_id,
+    })
 }
 
 /// Redeem a project invite code: the actor's device key becomes a

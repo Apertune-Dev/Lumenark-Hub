@@ -200,6 +200,24 @@ async fn authed_key(conn: &mut PgConnection, key_id: Uuid) -> Result<db::DeviceK
         .map_err(ApiError::from)
 }
 
+/// Hub-owner guard (desktop-client-support slice 2, H1): the key's user
+/// must be the Hub owner. Everyone else gets 403 `forbidden` — including
+/// for `GET /audit`, which must not expose the whole Hub's log to any key.
+async fn require_hub_owner(
+    conn: &mut PgConnection,
+    key_id: Uuid,
+) -> Result<db::DeviceKeyRow, ApiError> {
+    let key = authed_key(conn, key_id).await?;
+    if !db::is_hub_owner(conn, key.user_id).await? {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "hub owner only",
+        ));
+    }
+    Ok(key)
+}
+
 /// Load a collection only if it belongs to `user_id`; foreign and missing
 /// collections are indistinguishable (404, no existence leak).
 async fn owned_collection(
@@ -244,6 +262,10 @@ pub fn router(state: AppState) -> Router {
         .route("/enroll", post(enroll))
         .route("/pair", post(pair))
         .route("/recover", post(recover))
+        // Desktop-client-support slice 2 (H1): invitees without a Hub
+        // identity join with their own fresh key; rate-limited per IP like
+        // /pair (public group limiter).
+        .route("/projects/invitations/join", post(join_project_invitation))
         .route("/health", get(health))
         // M6 slice 2 (OQ-17, design §3): public version report so
         // clients can check API compatibility before authenticating.
@@ -288,6 +310,9 @@ pub fn router(state: AppState) -> Router {
             "/projects/{id}/collaborators/{key_id}",
             delete(remove_project_collaborator),
         )
+        // Desktop-client-support slice 2 (H1): members leave a project
+        // themselves; the owner gets 400.
+        .route("/projects/{id}/membership", delete(leave_project))
         .route(
             "/projects/{id}/invite-codes",
             post(create_project_invite_code),
@@ -472,7 +497,9 @@ async fn list_audit(
     Extension(key_id): Extension<Uuid>,
 ) -> Result<Json<Vec<db::AuditRow>>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    identity::require_active_key(&mut conn, key_id).await?;
+    // Hub owner only (desktop-client-support slice 2, H1): the audit log
+    // covers the whole Hub and must not be readable by any active key.
+    require_hub_owner(&mut conn, key_id).await?;
     let rows = db::list_audit(&mut conn, 100).await?;
     Ok(Json(rows))
 }
@@ -487,7 +514,7 @@ async fn create_collection(
         return Err(ApiError::bad_request("name must be 1-200 characters"));
     }
     let mut conn = state.pool.acquire().await?;
-    let key = authed_key(&mut conn, key_id).await?;
+    let key = require_hub_owner(&mut conn, key_id).await?;
     let id = db::create_collection(&mut conn, key.user_id, name).await?;
     db::record_audit(&mut conn, Some(key_id), "collection.create", Some(id)).await?;
     let row = db::find_collection(&mut conn, id)
@@ -639,7 +666,7 @@ async fn create_share(
         ));
     }
     let mut conn = state.pool.acquire().await?;
-    let key = authed_key(&mut conn, key_id).await?;
+    let key = require_hub_owner(&mut conn, key_id).await?;
     owned_collection(&mut conn, key.user_id, req.collection_id).await?;
 
     // 256-bit random token, Crockford-encoded for transcription; only its
@@ -981,6 +1008,24 @@ pub struct InviteRedeemedResponse {
     project_id: Uuid,
 }
 
+/// Join request for invitees without a Hub identity (desktop-client-support
+/// slice 2, H1): the invite code plus a fresh client-generated API key.
+#[derive(Deserialize)]
+pub struct InviteJoinRequest {
+    code: String,
+    /// Client-generated API key: 64 hex characters (32 bytes, ADR-012).
+    api_key: String,
+    #[serde(default)]
+    label: String,
+    display_name: String,
+}
+
+#[derive(Serialize)]
+pub struct InviteJoinedResponse {
+    key_id: Uuid,
+    project_id: Uuid,
+}
+
 #[derive(Deserialize)]
 pub struct DisplayNameRequest {
     display_name: String,
@@ -1076,7 +1121,8 @@ async fn create_project(
     let name = validate_project_name(&req.name)?;
     let ttl = validate_cache_ttl(req.file_cache_ttl_seconds)?;
     let mut conn = state.pool.acquire().await?;
-    let key = authed_key(&mut conn, key_id).await?;
+    // Hub owner only (desktop-client-support slice 2, H1).
+    let key = require_hub_owner(&mut conn, key_id).await?;
     let id =
         db::create_project(&mut conn, key.user_id, name, req.original_sync_enabled, ttl).await?;
     db::record_audit(&mut conn, Some(key_id), "project.create", Some(id)).await?;
@@ -1222,6 +1268,37 @@ async fn redeem_project_invitation(
     Ok(Json(InviteRedeemedResponse { project_id }))
 }
 
+/// Join a project with an invite code as a new identity (desktop-client-
+/// support slice 2, H1). Public route (no key required): the invitee
+/// brings a fresh client-generated API key; the Hub creates the user, the
+/// key, and the membership in one transaction. Invalid, expired, used, or
+/// attempt-limited codes are rejected with 403 `invalid_code`; a key that
+/// is already registered is rejected with 400. Audit: `project.member_join`.
+async fn join_project_invitation(
+    State(state): State<AppState>,
+    Json(req): Json<InviteJoinRequest>,
+) -> Result<Json<InviteJoinedResponse>, ApiError> {
+    let display_name = req.display_name.trim();
+    if display_name.is_empty() || display_name.chars().count() > 100 {
+        return Err(ApiError::bad_request(
+            "display_name must be 1-100 characters",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let joined = identity::join_project_with_invite_code(
+        &mut conn,
+        &req.code,
+        &req.api_key,
+        &req.label,
+        display_name,
+    )
+    .await?;
+    Ok(Json(InviteJoinedResponse {
+        key_id: joined.key_id,
+        project_id: joined.project_id,
+    }))
+}
+
 /// List a project's collaborators; members only.
 async fn list_project_collaborators(
     State(state): State<AppState>,
@@ -1235,8 +1312,10 @@ async fn list_project_collaborators(
 }
 
 /// Remove a collaborator, effective immediately; owner-only (M4 design §2).
-/// The owner's own keys cannot be removed. Already-synced changes remain
-/// attributed to the removed key. Audit: `project_collaborator_removed`.
+/// Membership is per user (desktop-client-support slice 2, H1): every
+/// active row of the target key's user is ended — records are kept, not
+/// deleted. The owner's own keys cannot be removed. Already-synced changes
+/// remain attributed to the removed key. Audit: `project_collaborator_removed`.
 async fn remove_project_collaborator(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
@@ -1258,6 +1337,36 @@ async fn remove_project_collaborator(
         Some(key_id),
         "project_collaborator_removed",
         Some(target_key_id),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Leave a project (desktop-client-support slice 2, H1): a member ends
+/// their own membership — all of their user's active rows get `ended_at`.
+/// The owner gets 400 (owner access comes from ownership, not membership);
+/// non-members get 404. Audit: `project_member_left`.
+async fn leave_project(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let project = member_project(&mut conn, key_id, project_id).await?;
+    if project.owner_user_id == key.user_id {
+        return Err(ApiError::bad_request(
+            "the owner cannot leave their own project",
+        ));
+    }
+    if !db::remove_collaborator(&mut conn, project_id, key_id).await? {
+        return Err(not_found("membership"));
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "project_member_left",
+        Some(project_id),
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)

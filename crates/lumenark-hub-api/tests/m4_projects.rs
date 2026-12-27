@@ -262,8 +262,8 @@ async fn project_deletion_revokes_access_and_writes_tombstone(pool: PgPool) {
     }
 
     // A project-level tombstone change record was written, and memberships
-    // were revoked (verified at the db layer; sync endpoints arrive in
-    // slice 3).
+    // were revoked: active rows are ended (records kept per
+    // desktop-client-support slice 2, H1), none remain active.
     let tombstone: Option<String> = sqlx::query_scalar(
         "SELECT record_type FROM project_changes
          WHERE project_id = $1 AND tombstone AND record_type = 'project'",
@@ -273,13 +273,22 @@ async fn project_deletion_revokes_access_and_writes_tombstone(pool: PgPool) {
     .await
     .unwrap();
     assert_eq!(tombstone.as_deref(), Some("project"));
-    let members: i64 =
+    let active_members: i64 = sqlx::query_scalar(
+        "SELECT count(*) FROM project_collaborators
+         WHERE project_id = $1 AND ended_at IS NULL",
+    )
+    .bind(project)
+    .fetch_one(&pool)
+    .await
+    .unwrap();
+    assert_eq!(active_members, 0);
+    let ended_records: i64 =
         sqlx::query_scalar("SELECT count(*) FROM project_collaborators WHERE project_id = $1")
             .bind(project)
             .fetch_one(&pool)
             .await
             .unwrap();
-    assert_eq!(members, 0);
+    assert!(ended_records >= 1, "ended membership records must be kept");
 
     // Deleting again 404s (already deleted).
     let response = client
