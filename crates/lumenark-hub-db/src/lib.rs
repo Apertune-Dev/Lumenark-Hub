@@ -322,3 +322,255 @@ pub async fn cleanup_expired_nonces(conn: &mut PgConnection) -> Result<u64, sqlx
         .await?;
     Ok(result.rows_affected())
 }
+
+// ---------------------------------------------------------------------------
+// M2 web gallery (design §2): collections, photos, renditions, shares.
+// Contribution queries (comments, ratings, color tags) arrive with the
+// contributions slice.
+// ---------------------------------------------------------------------------
+
+/// A row of `collections`.
+#[derive(Debug, FromRow)]
+pub struct CollectionRow {
+    pub id: Uuid,
+    pub owner_user_id: Uuid,
+    pub name: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A row of `photos`.
+#[derive(Debug, FromRow)]
+pub struct PhotoRow {
+    pub id: Uuid,
+    pub collection_id: Uuid,
+    pub title: String,
+    pub caption: String,
+    pub capture_time: Option<DateTime<Utc>>,
+    pub metadata: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A row of `renditions`.
+#[derive(Debug, FromRow)]
+pub struct RenditionRow {
+    pub id: Uuid,
+    pub photo_id: Uuid,
+    pub format: String,
+    pub width: i32,
+    pub height: i32,
+    pub byte_size: i64,
+    pub sha256: String,
+    pub storage_key: String,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A row of `shares`.
+#[derive(Debug, FromRow)]
+pub struct ShareRow {
+    pub id: Uuid,
+    pub collection_id: Uuid,
+    pub token_hash: Vec<u8>,
+    pub tier: String,
+    pub expires_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+    pub allow_location: bool,
+    pub metadata_visibility: serde_json::Value,
+    pub created_at: DateTime<Utc>,
+}
+
+/// Create a collection and return its id.
+pub async fn create_collection(
+    conn: &mut PgConnection,
+    owner_user_id: Uuid,
+    name: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO collections (owner_user_id, name) VALUES ($1, $2) RETURNING id",
+    )
+    .bind(owner_user_id)
+    .bind(name)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find one collection by id.
+pub async fn find_collection(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+) -> Result<Option<CollectionRow>, sqlx::Error> {
+    sqlx::query_as::<_, CollectionRow>(
+        "SELECT id, owner_user_id, name, created_at FROM collections WHERE id = $1",
+    )
+    .bind(collection_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Create a photo in a collection and return its id.
+pub async fn create_photo(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+    title: &str,
+    caption: &str,
+    capture_time: Option<DateTime<Utc>>,
+    metadata: &serde_json::Value,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO photos (collection_id, title, caption, capture_time, metadata)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
+    )
+    .bind(collection_id)
+    .bind(title)
+    .bind(caption)
+    .bind(capture_time)
+    .bind(metadata)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find one photo by id.
+pub async fn find_photo(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+) -> Result<Option<PhotoRow>, sqlx::Error> {
+    sqlx::query_as::<_, PhotoRow>(
+        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at
+         FROM photos WHERE id = $1",
+    )
+    .bind(photo_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List the photos of a collection, oldest first.
+pub async fn list_photos(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+) -> Result<Vec<PhotoRow>, sqlx::Error> {
+    sqlx::query_as::<_, PhotoRow>(
+        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at
+         FROM photos WHERE collection_id = $1 ORDER BY created_at, id",
+    )
+    .bind(collection_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Insert a rendition, replacing any existing one for the same
+/// (photo_id, format); returns the rendition id (M2 design §3).
+pub async fn upsert_rendition(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+    format: &str,
+    width: i32,
+    height: i32,
+    byte_size: i64,
+    sha256: &str,
+    storage_key: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO renditions
+             (photo_id, format, width, height, byte_size, sha256, storage_key)
+         VALUES ($1, $2, $3, $4, $5, $6, $7)
+         ON CONFLICT (photo_id, format) DO UPDATE SET
+             width = EXCLUDED.width,
+             height = EXCLUDED.height,
+             byte_size = EXCLUDED.byte_size,
+             sha256 = EXCLUDED.sha256,
+             storage_key = EXCLUDED.storage_key,
+             created_at = now()
+         RETURNING id",
+    )
+    .bind(photo_id)
+    .bind(format)
+    .bind(width)
+    .bind(height)
+    .bind(byte_size)
+    .bind(sha256)
+    .bind(storage_key)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find the rendition of a photo in a given format.
+pub async fn find_rendition(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+    format: &str,
+) -> Result<Option<RenditionRow>, sqlx::Error> {
+    sqlx::query_as::<_, RenditionRow>(
+        "SELECT id, photo_id, format, width, height, byte_size, sha256, storage_key, created_at
+         FROM renditions WHERE photo_id = $1 AND format = $2",
+    )
+    .bind(photo_id)
+    .bind(format)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Create a share and return its id. The caller generates the link token and
+/// passes only its SHA-256 hash; the token itself is shown once (M2 design §4).
+pub async fn create_share(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+    token_hash: &[u8],
+    tier: &str,
+    expires_at: DateTime<Utc>,
+    allow_location: bool,
+    metadata_visibility: &serde_json::Value,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO shares
+             (collection_id, token_hash, tier, expires_at, allow_location, metadata_visibility)
+         VALUES ($1, $2, $3, $4, $5, $6) RETURNING id",
+    )
+    .bind(collection_id)
+    .bind(token_hash)
+    .bind(tier)
+    .bind(expires_at)
+    .bind(allow_location)
+    .bind(metadata_visibility)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find a share by token hash. Revoked and expired shares are still returned;
+/// callers enforce revocation and expiration (M2 design §4).
+pub async fn find_share_by_token_hash(
+    conn: &mut PgConnection,
+    token_hash: &[u8],
+) -> Result<Option<ShareRow>, sqlx::Error> {
+    sqlx::query_as::<_, ShareRow>(
+        "SELECT id, collection_id, token_hash, tier, expires_at, revoked_at,
+                allow_location, metadata_visibility, created_at
+         FROM shares WHERE token_hash = $1",
+    )
+    .bind(token_hash)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List the shares of a collection, newest first.
+pub async fn list_shares(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+) -> Result<Vec<ShareRow>, sqlx::Error> {
+    sqlx::query_as::<_, ShareRow>(
+        "SELECT id, collection_id, token_hash, tier, expires_at, revoked_at,
+                allow_location, metadata_visibility, created_at
+         FROM shares WHERE collection_id = $1 ORDER BY created_at DESC, id",
+    )
+    .bind(collection_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Revoke a share, effective immediately; returns true when a row changed.
+pub async fn revoke_share(conn: &mut PgConnection, share_id: Uuid) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE shares SET revoked_at = now() WHERE id = $1 AND revoked_at IS NULL")
+            .bind(share_id)
+            .execute(conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}

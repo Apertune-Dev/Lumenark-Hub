@@ -1,6 +1,6 @@
 # ADR-009: Gallery is server-rendered HTML from Rust templates
 
-- **Status:** Proposed (becomes Accepted when the M2 change is approved)
+- **Status:** Accepted (2026-12-27, with the M2 change approval)
 - **Deciders:** Project owner
 - **Date:** 2026-12-27
 - **Supersedes:** none; refines the deferred decision in
