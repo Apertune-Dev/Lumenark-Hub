@@ -19,7 +19,6 @@ use crate::AppState;
 use crate::error::ApiError;
 
 const TIMESTAMP_WINDOW_SECS: i64 = 300;
-const MAX_BODY_BYTES: usize = 1024 * 1024;
 
 fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, ApiError> {
     headers
@@ -97,7 +96,7 @@ async fn authenticate(state: &AppState, request: &mut Request) -> Result<Uuid, A
 
     // Buffer the body for the body hash, then restore it for downstream.
     let body = std::mem::replace(request.body_mut(), Body::empty());
-    let body_bytes = axum::body::to_bytes(body, MAX_BODY_BYTES)
+    let body_bytes = axum::body::to_bytes(body, state.max_body_bytes)
         .await
         .map_err(|_| ApiError::bad_request("body too large or unreadable"))?;
     *request.body_mut() = Body::from(body_bytes.clone());

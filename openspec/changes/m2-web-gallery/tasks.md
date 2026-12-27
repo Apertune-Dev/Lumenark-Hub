@@ -25,9 +25,9 @@ python unittests) must be green before each PR.
 
 ## Signed owner API
 
-- [ ] Collections and photos endpoints (create collection, add photo metadata)
-- [ ] Rendition upload endpoint with magic-byte and size validation, SHA-256, storage
-- [ ] Share endpoints: create (token shown once, hashed at rest), list, revoke;
+- [x] Collections and photos endpoints (create collection, add photo metadata)
+- [x] Rendition upload endpoint with magic-byte and size validation, SHA-256, storage
+- [x] Share endpoints: create (token shown once, hashed at rest), list, revoke;
   audit-log entries for create/revoke
 
 ## Public gallery

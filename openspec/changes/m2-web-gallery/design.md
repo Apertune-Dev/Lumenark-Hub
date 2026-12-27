@@ -153,3 +153,29 @@ entry in `docs/dependencies.md` verified against its published `.crate` manifest
   guest comments (allowed tier) / rejected (read tier) → expired share → 410 →
   revoked share → 404.
 - Accessibility checklist task (manual) before archiving the change.
+
+## Implementation notes (apply phase)
+
+Refinements recorded during implementation; the sections above remain the
+design of record.
+
+- **Slice 1 (schema + storage).** The `RenditionStore` trait and
+  `FilesystemStore` live in the new `lumenark-hub-storage` crate; the
+  dependency direction extends to `app → api → identity → db → storage →
+  core`. The trait is object-safe (boxed futures) so the app holds
+  `Arc<dyn RenditionStore>` and tests substitute an in-memory store. The db
+  crate gained the sqlx `json` feature for JSONB columns.
+- **Slice 2 (owner API).** Rendition `width`/`height` are client-declared
+  query parameters (the Hub does not transcode, ADR-010), validated to
+  1–10000. Share tokens are 32 random bytes Crockford-encoded (52 chars);
+  only the SHA-256 hash is stored. `AppState` carries the rendition store,
+  `max_rendition_bytes` (`HUB_MAX_RENDITION_BYTES`, default 10 MiB),
+  `max_body_bytes` (rendition limit + 1 MiB slack for the auth middleware's
+  body buffering), `gallery_page_size` (`HUB_GALLERY_PAGE_SIZE`, default
+  100), and a stricter contribution limiter (default 30/min per IP+token).
+  The canonical signing string covers the path **without** the query string
+  (axum's `Uri::path()`); query parameters are validated server-side but not
+  signed — accepted for M2, revisit in a future algorithm version. Missing
+  and foreign resources both return 404 (no existence leak).
+  `GET /api/v1/shares` never serializes token hashes or URLs. Test helpers
+  moved to `tests/common/mod.rs` (shared across test files).
