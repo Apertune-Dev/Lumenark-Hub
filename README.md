@@ -1,15 +1,18 @@
 # Lumenark Hub
 
+[![CI](https://github.com/Apertune-Dev/Lumenark-Hub/actions/workflows/docs-check.yml/badge.svg)](https://github.com/Apertune-Dev/Lumenark-Hub/actions/workflows/docs-check.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-M1–M3.5%20complete-lightgrey.svg)](docs/roadmap.md)
+[![Status](https://img.shields.io/badge/status-M1–M6%20complete-brightgreen.svg)](docs/roadmap.md)
 
 **Self-hosted companion server for [Lumenark](https://github.com/Apertune-Dev/Lumenark)** —
 web galleries, permission-based share links, and offline-first collaboration sync between
 Lumenark applications.
 
-> **Status:** M1 (core server & identity), M2 (web gallery), M3 (sharing), and
-> M3.5 (bearer API key auth) are implemented and tested; M4–M6 are planned. See
-> [docs/roadmap.md](docs/roadmap.md).
+> **Status:** the Hub roadmap is **complete** — M1 (core server & identity), M2 (web
+> gallery), M3 (sharing), M3.5 (bearer API key auth), M4 (collaboration & sync),
+> M5 (conflict resolution), and M6 (packaging & docs) are implemented, tested, and
+> archived. Remaining work is Lumenark desktop-app scope (sync client, dialogs), tracked
+> in the Lumenark repository. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Highlights
 
@@ -56,7 +59,12 @@ project decisions are made. Community interactions are governed by the
 | [`docs/vision.md`](docs/vision.md) | Project vision, principles, success criteria |
 | [`docs/requirements.md`](docs/requirements.md) | **Functional and non-functional requirements** |
 | [`docs/architecture.md`](docs/architecture.md) | Technical architecture, components, sync protocol |
+| [`docs/api.md`](docs/api.md) | **HTTP API reference** — endpoints, auth, errors |
+| [`docs/deployment.md`](docs/deployment.md) | **Installation & operation** — container, Quadlet, .deb/.rpm, TLS termination |
+| [`docs/backup-restore.md`](docs/backup-restore.md) | Backup/restore procedures + verify-a-restore checklist |
+| [`docs/versioning.md`](docs/versioning.md) | API versioning policy |
 | [`docs/licensing.md`](docs/licensing.md) | License rules and notice obligations |
+| [`docs/dependencies.md`](docs/dependencies.md) | License-reviewed dependency record (feeds `NOTICE`) |
 | [`docs/roadmap.md`](docs/roadmap.md) | **Current status**, milestones, open decisions |
 | [`docs/decisions/`](docs/decisions/README.md) | **ADRs** — binding architectural decisions, with an index |
 | [`AGENTS.md`](AGENTS.md) | **Start here for AI agents** — rules, and what to read for each task |
@@ -77,13 +85,14 @@ All normative requirements live in [`openspec/specs/`](openspec/specs/):
 
 Workflow: **propose → apply → archive**. See [`openspec/project.md`](openspec/project.md).
 
-## Tech Stack (planned)
+## Tech Stack
 
-- **Backend:** Rust (matching the Lumenark ecosystem)
-- **Database:** PostgreSQL
-- **Frontend:** web frontend for the gallery (framework decision open — see
-  [docs/roadmap.md](docs/roadmap.md))
-- **Deployment:** podman container, or bare-metal installation with PostgreSQL
+- **Backend:** Rust (matching the Lumenark ecosystem), axum + PostgreSQL (sqlx)
+- **Frontend:** server-rendered Rust templates (maud, ADR-009) — the gallery works
+  in any browser without JavaScript
+- **Deployment:** podman container (`Containerfile`, `compose.yaml`, Quadlet units)
+  or bare-metal .deb/.rpm packages with a hardened systemd unit — see
+  [docs/deployment.md](docs/deployment.md)
 
 ## License
 
