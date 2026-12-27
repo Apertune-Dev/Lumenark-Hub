@@ -23,15 +23,15 @@ from its test migration.
 
 ## Slice 2 — Projects & invitations endpoints
 
-- [ ] Routes per design §2: create/list/get/patch/delete project, invite-code create,
+- [x] Routes per design §2: create/list/get/patch/delete project, invite-code create,
   redeem, collaborator list/remove, `PATCH /api/v1/identity/display-name`
-- [ ] Membership + owner authorization helpers (404 for non-members, no existence
+- [x] Membership + owner authorization helpers (404 for non-members, no existence
   leak); owner-only checks; removed-key pushes rejected
-- [ ] Project deletion writes tombstone change records + revokes memberships
-- [ ] Settings changes (`original_sync_enabled`, `file_cache_ttl_seconds`) audit-logged
-- [ ] api tests: invite/redeem journey, removal effect, non-member 404s, settings
+- [x] Project deletion writes tombstone change records + revokes memberships
+- [x] Settings changes (`original_sync_enabled`, `file_cache_ttl_seconds`) audit-logged
+- [x] api tests: invite/redeem journey, removal effect, non-member 404s, settings
   round-trip, display-name set + attribution snapshot basis
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 3 — Change log & sync endpoints
 

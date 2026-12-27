@@ -12,7 +12,7 @@ use chrono::{DateTime, Utc};
 use lumenark_hub_db as db;
 use lumenark_hub_identity as identity;
 use serde::{Deserialize, Serialize};
-use sqlx::PgConnection;
+use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
 
 use crate::AppState;
@@ -242,6 +242,25 @@ pub fn router(state: AppState) -> Router {
         .route("/shares/{id}", delete(revoke_share).patch(patch_share))
         .route("/shares/{id}/contributions", get(list_share_contributions))
         .route("/contributions/{kind}/{id}", patch(moderate_contribution))
+        // M4 collaboration & sync (design §2): projects, invitations,
+        // collaborators, display names. Change sync and file requests
+        // arrive with their own slices.
+        .route("/projects", post(create_project).get(list_projects))
+        .route(
+            "/projects/{id}",
+            get(get_project).patch(patch_project).delete(delete_project),
+        )
+        .route(
+            "/projects/{id}/collaborators",
+            get(list_project_collaborators),
+        )
+        .route(
+            "/projects/{id}/collaborators/{key_id}",
+            delete(remove_project_collaborator),
+        )
+        .route("/projects/{id}/invite-codes", post(create_project_invite_code))
+        .route("/projects/invitations/redeem", post(redeem_project_invitation))
+        .route("/identity/display-name", patch(set_display_name))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -782,5 +801,374 @@ async fn moderate_contribution(
         id: contribution_id,
         kind,
         hidden: req.hidden,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// M4 collaboration & sync, slice 2 (design §2): projects, invitations,
+// collaborators, display names.
+// ---------------------------------------------------------------------------
+
+/// Default collaboration file cache TTL: 1 day (OQ-8, ADR-011).
+fn default_file_cache_ttl() -> i32 {
+    86400
+}
+
+#[derive(Deserialize)]
+pub struct ProjectCreateRequest {
+    name: String,
+    /// OQ-1: original-file sync is opt-in per project, default off.
+    #[serde(default)]
+    original_sync_enabled: bool,
+    /// OQ-8: per-project cache TTL, default 1 day.
+    #[serde(default = "default_file_cache_ttl")]
+    file_cache_ttl_seconds: i32,
+}
+
+#[derive(Serialize)]
+pub struct ProjectResponse {
+    id: Uuid,
+    owner_user_id: Uuid,
+    name: String,
+    original_sync_enabled: bool,
+    file_cache_ttl_seconds: i32,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct CollaboratorResponse {
+    key_id: Uuid,
+    user_id: Uuid,
+    key_label: String,
+    display_name: String,
+    added_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct ProjectDetailResponse {
+    #[serde(flatten)]
+    project: ProjectResponse,
+    collaborators: Vec<CollaboratorResponse>,
+}
+
+#[derive(Deserialize)]
+pub struct ProjectPatchRequest {
+    name: Option<String>,
+    original_sync_enabled: Option<bool>,
+    file_cache_ttl_seconds: Option<i32>,
+}
+
+#[derive(Deserialize)]
+pub struct InviteRedeemRequest {
+    code: String,
+}
+
+#[derive(Serialize)]
+pub struct InviteRedeemedResponse {
+    project_id: Uuid,
+}
+
+#[derive(Deserialize)]
+pub struct DisplayNameRequest {
+    display_name: String,
+}
+
+#[derive(Serialize)]
+pub struct DisplayNameResponse {
+    display_name: String,
+}
+
+fn project_response(row: &db::ProjectRow) -> ProjectResponse {
+    ProjectResponse {
+        id: row.id,
+        owner_user_id: row.owner_user_id,
+        name: row.name.clone(),
+        original_sync_enabled: row.original_sync_enabled,
+        file_cache_ttl_seconds: row.file_cache_ttl_seconds,
+        created_at: row.created_at,
+    }
+}
+
+fn collaborator_response(row: &db::CollaboratorRow) -> CollaboratorResponse {
+    CollaboratorResponse {
+        key_id: row.key_id,
+        user_id: row.user_id,
+        key_label: row.key_label.clone(),
+        display_name: row.display_name.clone(),
+        added_at: row.added_at,
+    }
+}
+
+fn validate_project_name(name: &str) -> Result<&str, ApiError> {
+    let name = name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(ApiError::bad_request("name must be 1-200 characters"));
+    }
+    Ok(name)
+}
+
+fn validate_cache_ttl(ttl: i32) -> Result<i32, ApiError> {
+    if !(60..=2_592_000).contains(&ttl) {
+        return Err(ApiError::bad_request(
+            "file_cache_ttl_seconds must be 60-2592000 (1 minute to 30 days)",
+        ));
+    }
+    Ok(ttl)
+}
+
+/// Load a project only if the authenticated key is a member; non-members,
+/// removed collaborators, and missing projects are indistinguishable (404,
+/// no existence leak — the shares convention, M4 design §2).
+async fn member_project(
+    conn: &mut PgConnection,
+    key_id: Uuid,
+    project_id: Uuid,
+) -> Result<db::ProjectRow, ApiError> {
+    match db::find_project(conn, project_id).await? {
+        Some(project)
+            if project.deleted_at.is_none()
+                && db::is_project_member(conn, project_id, key_id).await? =>
+        {
+            Ok(project)
+        }
+        _ => Err(not_found("project")),
+    }
+}
+
+/// Load a project only if the authenticated key belongs to the owning
+/// user; everything else is a 404 (owner-only endpoints).
+async fn owned_project(
+    conn: &mut PgConnection,
+    key_id: Uuid,
+    project_id: Uuid,
+) -> Result<db::ProjectRow, ApiError> {
+    match db::find_project(conn, project_id).await? {
+        Some(project)
+            if project.deleted_at.is_none()
+                && db::is_project_owner(conn, project_id, key_id).await? =>
+        {
+            Ok(project)
+        }
+        _ => Err(not_found("project")),
+    }
+}
+
+/// Create a collaborative project (M4 design §2); the owner's user is
+/// implicitly a member via ownership. Audit: `project.create`.
+async fn create_project(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Json(req): Json<ProjectCreateRequest>,
+) -> Result<(StatusCode, Json<ProjectResponse>), ApiError> {
+    let name = validate_project_name(&req.name)?;
+    let ttl = validate_cache_ttl(req.file_cache_ttl_seconds)?;
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let id =
+        db::create_project(&mut conn, key.user_id, name, req.original_sync_enabled, ttl).await?;
+    db::record_audit(&mut conn, Some(key_id), "project.create", Some(id)).await?;
+    let row = db::find_project(&mut conn, id)
+        .await?
+        .ok_or_else(|| ApiError::internal("project vanished after insert"))?;
+    Ok((StatusCode::CREATED, Json(project_response(&row))))
+}
+
+/// List the authenticated user's projects: owned plus collaborated on
+/// (via any of the user's device keys); deleted projects are excluded.
+async fn list_projects(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+) -> Result<Json<Vec<ProjectResponse>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let rows = db::list_projects_for_user(&mut conn, key.user_id).await?;
+    Ok(Json(rows.iter().map(project_response).collect()))
+}
+
+/// Project details for members: settings plus the collaborator list.
+async fn get_project(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<ProjectDetailResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let project = member_project(&mut conn, key_id, project_id).await?;
+    let collaborators = db::list_collaborators(&mut conn, project_id).await?;
+    Ok(Json(ProjectDetailResponse {
+        project: project_response(&project),
+        collaborators: collaborators.iter().map(collaborator_response).collect(),
+    }))
+}
+
+/// Update a project's name and/or settings; owner-only. Audit:
+/// `project.update`.
+async fn patch_project(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+    Json(req): Json<ProjectPatchRequest>,
+) -> Result<Json<ProjectResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    // Authorization before validation: non-members must not learn anything
+    // from validation errors (404, no existence leak).
+    owned_project(&mut conn, key_id, project_id).await?;
+    if req.name.is_none()
+        && req.original_sync_enabled.is_none()
+        && req.file_cache_ttl_seconds.is_none()
+    {
+        return Err(ApiError::bad_request(
+            "at least one of name, original_sync_enabled, or file_cache_ttl_seconds is required",
+        ));
+    }
+    let name = match &req.name {
+        Some(name) => Some(validate_project_name(name)?),
+        None => None,
+    };
+    let ttl = match req.file_cache_ttl_seconds {
+        Some(ttl) => Some(validate_cache_ttl(ttl)?),
+        None => None,
+    };
+    db::update_project(&mut conn, project_id, name, req.original_sync_enabled, ttl).await?;
+    db::record_audit(&mut conn, Some(key_id), "project.update", Some(project_id)).await?;
+    let row = db::find_project(&mut conn, project_id)
+        .await?
+        .ok_or_else(|| ApiError::internal("project vanished after update"))?;
+    Ok(Json(project_response(&row)))
+}
+
+/// Delete a project (owner-only): soft-delete, write a project-level
+/// tombstone change record so collaborators learn of the deletion on their
+/// next sync, and revoke all memberships — in one transaction (M4 design
+/// §2, §5). No client files are touched. Audit: `project.delete`.
+async fn delete_project(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    owned_project(&mut conn, key_id, project_id).await?;
+    let display_name = db::find_user_display_name(&mut conn, key.user_id)
+        .await?
+        .unwrap_or_default();
+    let mut tx = conn.begin().await?;
+    db::soft_delete_project(&mut tx, project_id).await?;
+    // Hub-originated record: the Hub clock supplies client_timestamp.
+    let tombstone = db::NewProjectChange {
+        id: Uuid::new_v4(),
+        project_id,
+        record_id: project_id,
+        record_type: "project".to_string(),
+        field: None,
+        revision: 1,
+        author_key_id: key_id,
+        author_display_name: display_name,
+        client_timestamp: Utc::now(),
+        schema_version: 1,
+        payload: empty_object(),
+        tombstone: true,
+    };
+    db::insert_project_change(&mut tx, &tombstone).await?;
+    db::remove_all_collaborators(&mut tx, project_id).await?;
+    db::record_audit(&mut tx, Some(key_id), "project.delete", Some(project_id)).await?;
+    tx.commit().await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Create a single-use, 15-minute invite code for a project; owner-only
+/// (M4 design §2). The code is shown once; only its SHA-256 hash is stored.
+async fn create_project_invite_code(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<CodeResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    owned_project(&mut conn, key_id, project_id).await?;
+    let code = identity::create_project_invite_code(&mut conn, key_id, project_id).await?;
+    Ok(Json(CodeResponse {
+        code,
+        expires_in_seconds: 15 * 60,
+    }))
+}
+
+/// Redeem a project invite code: the authenticated key becomes a
+/// collaborator (M4 design §2). Invalid, expired, used, or attempt-limited
+/// codes are rejected with 403 `invalid_code`.
+async fn redeem_project_invitation(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Json(req): Json<InviteRedeemRequest>,
+) -> Result<Json<InviteRedeemedResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let project_id = identity::redeem_project_invite_code(&mut conn, &req.code, key_id).await?;
+    Ok(Json(InviteRedeemedResponse { project_id }))
+}
+
+/// List a project's collaborators; members only.
+async fn list_project_collaborators(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<Vec<CollaboratorResponse>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    let rows = db::list_collaborators(&mut conn, project_id).await?;
+    Ok(Json(rows.iter().map(collaborator_response).collect()))
+}
+
+/// Remove a collaborator, effective immediately; owner-only (M4 design §2).
+/// The owner's own keys cannot be removed. Already-synced changes remain
+/// attributed to the removed key. Audit: `project_collaborator_removed`.
+async fn remove_project_collaborator(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path((project_id, target_key_id)): Path<(Uuid, Uuid)>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let project = owned_project(&mut conn, key_id, project_id).await?;
+    let target = db::find_device_key(&mut conn, target_key_id)
+        .await?
+        .ok_or_else(|| not_found("collaborator"))?;
+    if target.user_id == project.owner_user_id {
+        return Err(ApiError::bad_request("the owner's keys cannot be removed"));
+    }
+    if !db::remove_collaborator(&mut conn, project_id, target_key_id).await? {
+        return Err(not_found("collaborator"));
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "project_collaborator_removed",
+        Some(target_key_id),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Set the authenticated user's display name, used for change attribution
+/// snapshots (M4 design §2; COLLAB-03). Up to 100 characters; empty clears.
+/// Audit: `display_name_set`.
+async fn set_display_name(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Json(req): Json<DisplayNameRequest>,
+) -> Result<Json<DisplayNameResponse>, ApiError> {
+    if req.display_name.chars().count() > 100 {
+        return Err(ApiError::bad_request(
+            "display_name must be at most 100 characters",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    db::set_user_display_name(&mut conn, key.user_id, &req.display_name).await?;
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "display_name_set",
+        Some(key.user_id),
+    )
+    .await?;
+    Ok(Json(DisplayNameResponse {
+        display_name: req.display_name,
     }))
 }

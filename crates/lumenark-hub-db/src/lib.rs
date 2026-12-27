@@ -1285,6 +1285,19 @@ pub async fn remove_collaborator(
     Ok(result.rows_affected() > 0)
 }
 
+/// Remove every collaborator of a project (project deletion revokes all
+/// memberships, M4 design §2); returns the number of rows deleted.
+pub async fn remove_all_collaborators(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM project_collaborators WHERE project_id = $1")
+        .bind(project_id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected())
+}
+
 /// List a project's collaborators with key label and display name.
 pub async fn list_collaborators(
     conn: &mut PgConnection,
