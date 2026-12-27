@@ -28,6 +28,7 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | tracing | 0.1.45 | MIT | Permissive. |
 | thiserror | 2.0.24 | MIT OR Apache-2.0 | Dual-licensed. |
 | chrono | 0.4.46 | MIT OR Apache-2.0 | Dual-licensed. Timestamp mapping for sqlx rows. |
+| rand | 0.10.5 | MIT OR Apache-2.0 | Dual-licensed. Secure random bytes for pairing/recovery codes (`rand::fill`). |
 
 ## Evaluated, not approved
 

@@ -8,3 +8,13 @@ repository.workspace = true
 
 [lints]
 workspace = true
+
+[dependencies]
+lumenark-hub-core.workspace = true
+lumenark-hub-db.workspace = true
+sqlx.workspace = true
+ed25519-dalek.workspace = true
+rand.workspace = true
+uuid.workspace = true
+chrono.workspace = true
+thiserror.workspace = true

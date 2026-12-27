@@ -9,16 +9,17 @@ use sqlx::PgPool;
 
 #[sqlx::test(migrations = "./migrations")]
 async fn fresh_database_migrates_and_stores_keys(pool: PgPool) {
-    assert_eq!(count_users(&pool).await.unwrap(), 0);
+    let mut conn = pool.acquire().await.unwrap();
+    assert_eq!(count_users(&mut conn).await.unwrap(), 0);
 
-    let user = create_user(&pool).await.unwrap();
-    assert_eq!(count_users(&pool).await.unwrap(), 1);
+    let user = create_user(&mut conn).await.unwrap();
+    assert_eq!(count_users(&mut conn).await.unwrap(), 1);
 
-    let key = add_device_key(&pool, user, &[7u8; 32], "test-device", "ed25519-v1")
+    let key = add_device_key(&mut conn, user, &[7u8; 32], "test-device", "ed25519-v1")
         .await
         .unwrap();
 
-    let keys = list_device_keys(&pool, user).await.unwrap();
+    let keys = list_device_keys(&mut conn, user).await.unwrap();
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].id, key);
     assert_eq!(keys[0].user_id, user);
@@ -27,14 +28,14 @@ async fn fresh_database_migrates_and_stores_keys(pool: PgPool) {
     assert_eq!(keys[0].algorithm, "ed25519-v1");
     assert!(keys[0].revoked_at.is_none());
 
-    let found = find_device_key(&pool, key).await.unwrap().unwrap();
+    let found = find_device_key(&mut conn, key).await.unwrap().unwrap();
     assert_eq!(found.id, key);
 
-    assert!(revoke_device_key(&pool, key).await.unwrap());
-    let revoked = find_device_key(&pool, key).await.unwrap().unwrap();
+    assert!(revoke_device_key(&mut conn, key).await.unwrap());
+    let revoked = find_device_key(&mut conn, key).await.unwrap().unwrap();
     assert!(revoked.revoked_at.is_some());
     // Revoking twice updates nothing.
-    assert!(!revoke_device_key(&pool, key).await.unwrap());
+    assert!(!revoke_device_key(&mut conn, key).await.unwrap());
 }
 
 #[sqlx::test(migrations = "./migrations")]
