@@ -1734,3 +1734,23 @@ pub async fn cancel_file_request(
     .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// List file requests stale beyond `older_than`: pending requests, or ready
+/// requests never downloaded (aged by `ready_at`), whose relay copies should
+/// be purged by housekeeping (M4 design §4).
+pub async fn list_stale_file_requests(
+    conn: &mut PgConnection,
+    older_than: DateTime<Utc>,
+) -> Result<Vec<FileRequestRow>, sqlx::Error> {
+    sqlx::query_as::<_, FileRequestRow>(
+        "SELECT id, project_id, record_id, file_kind, requested_by_key_id, status,
+                created_at, ready_at, delivered_at
+         FROM file_requests
+         WHERE status IN ('pending', 'ready')
+           AND COALESCE(ready_at, created_at) < $1
+         ORDER BY created_at",
+    )
+    .bind(older_than)
+    .fetch_all(conn)
+    .await
+}

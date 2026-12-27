@@ -5,6 +5,7 @@
 pub mod auth;
 pub mod error;
 pub mod gallery;
+pub mod maintenance;
 pub mod routes;
 
 use governor::DefaultKeyedRateLimiter;
@@ -15,6 +16,14 @@ use std::sync::Arc;
 /// Default per-IP+token limit for guest contribution routes (M2 design §8).
 pub const DEFAULT_CONTRIBUTION_LIMIT_PER_MIN: u32 = 30;
 
+/// Default maximum file-relay upload size: 512 MiB (M4 design §4;
+/// originals are large). Override with `HUB_MAX_FILE_RELAY_BYTES`.
+pub const DEFAULT_MAX_FILE_RELAY_BYTES: usize = 512 * 1024 * 1024;
+
+/// Default stale file-request TTL for housekeeping: 7 days (M4 design §4).
+/// Override with `HUB_FILE_REQUEST_TTL_SECONDS`.
+pub const DEFAULT_FILE_REQUEST_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+
 /// Shared application state for handlers and middleware.
 #[derive(Clone)]
 pub struct AppState {
@@ -24,13 +33,20 @@ pub struct AppState {
     /// Stricter limiter for guest contribution routes, keyed by IP + share
     /// token (M2 design §8).
     pub contribution_limiter: Arc<DefaultKeyedRateLimiter<String>>,
-    /// Rendition byte storage (ADR-010).
+    /// Rendition byte storage (ADR-010); relayed file-request blobs live
+    /// under the same root in the `relay/` prefix (M4 design §4).
     pub store: Arc<dyn RenditionStore>,
     /// Maximum accepted rendition upload size in bytes
     /// (`HUB_MAX_RENDITION_BYTES`).
     pub max_rendition_bytes: usize,
     /// Gallery grid page size (`HUB_GALLERY_PAGE_SIZE`).
     pub gallery_page_size: usize,
+    /// Maximum accepted file-relay upload size in bytes
+    /// (`HUB_MAX_FILE_RELAY_BYTES`, M4 design §4).
+    pub max_file_relay_bytes: usize,
+    /// Stale file-request TTL in seconds for housekeeping
+    /// (`HUB_FILE_REQUEST_TTL_SECONDS`, M4 design §4).
+    pub file_request_ttl_seconds: i64,
 }
 
 impl AppState {
@@ -55,6 +71,8 @@ impl AppState {
             store,
             max_rendition_bytes,
             gallery_page_size: 100,
+            max_file_relay_bytes: DEFAULT_MAX_FILE_RELAY_BYTES,
+            file_request_ttl_seconds: DEFAULT_FILE_REQUEST_TTL_SECONDS,
         }
     }
 
@@ -70,6 +88,20 @@ impl AppState {
         self.contribution_limiter = Arc::new(governor::RateLimiter::keyed(
             governor::Quota::per_minute(burst),
         ));
+        self
+    }
+
+    /// Override the maximum file-relay upload size (tests and
+    /// `HUB_MAX_FILE_RELAY_BYTES`).
+    pub fn with_max_file_relay_bytes(mut self, bytes: usize) -> Self {
+        self.max_file_relay_bytes = bytes.max(1);
+        self
+    }
+
+    /// Override the stale file-request TTL (tests and
+    /// `HUB_FILE_REQUEST_TTL_SECONDS`).
+    pub fn with_file_request_ttl_seconds(mut self, seconds: i64) -> Self {
+        self.file_request_ttl_seconds = seconds.max(1);
         self
     }
 }

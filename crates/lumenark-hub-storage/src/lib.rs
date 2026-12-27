@@ -34,6 +34,14 @@ pub fn rendition_key(collection_id: Uuid, photo_id: Uuid, format: &str) -> Strin
     format!("renditions/{collection_id}/{photo_id}.{format}")
 }
 
+/// Build the storage key for a relayed file-request blob:
+/// `relay/<request_id>` (M4 design §4). Relay copies live under the same
+/// data root as renditions, in their own prefix, and are deleted after
+/// delivery, cancellation, or housekeeping.
+pub fn relay_key(request_id: Uuid) -> String {
+    format!("relay/{request_id}")
+}
+
 /// Validate a storage key: relative, non-empty, no parent or prefix components.
 fn validate_key(key: &str) -> Result<(), StorageError> {
     if key.is_empty() {
@@ -53,7 +61,8 @@ fn validate_key(key: &str) -> Result<(), StorageError> {
     Ok(())
 }
 
-/// Storage backend for web-sized renditions (ADR-010).
+/// Storage backend for web-sized renditions (ADR-010) and relayed
+/// file-request blobs (M4 design §4).
 pub trait RenditionStore: Send + Sync {
     /// Store `bytes` under `key`, creating parent directories as needed.
     fn put<'a>(&'a self, key: &'a str, bytes: &'a [u8]) -> BoxFuture<'a, Result<(), StorageError>>;
@@ -61,6 +70,9 @@ pub trait RenditionStore: Send + Sync {
     fn get<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<Option<Vec<u8>>, StorageError>>;
     /// Whether `key` exists.
     fn exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<bool, StorageError>>;
+    /// Delete the bytes stored under `key`; absent keys are not an error
+    /// (relay copies are deleted after delivery, M4 design §4).
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StorageError>>;
 }
 
 /// Local-filesystem [`RenditionStore`] rooted at a data directory
@@ -114,6 +126,17 @@ impl RenditionStore for FilesystemStore {
             Ok(tokio::fs::try_exists(&path).await?)
         })
     }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        Box::pin(async move {
+            let path = self.path_for(key)?;
+            match tokio::fs::remove_file(&path).await {
+                Ok(()) => Ok(()),
+                Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(()),
+                Err(err) => Err(StorageError::Io(err)),
+            }
+        })
+    }
 }
 
 #[cfg(test)]
@@ -143,6 +166,26 @@ mod tests {
         // Re-put replaces the object.
         store.put(&key, b"new-bytes").await.unwrap();
         assert_eq!(store.get(&key).await.unwrap(), Some(b"new-bytes".to_vec()));
+
+        let _ = tokio::fs::remove_dir_all(&root).await;
+    }
+
+    #[tokio::test]
+    async fn delete_removes_bytes_and_is_idempotent() {
+        let root = temp_root();
+        let store = FilesystemStore::new(&root);
+        let key = relay_key(Uuid::new_v4());
+
+        // Deleting an absent key is not an error.
+        store.delete(&key).await.unwrap();
+
+        store.put(&key, b"relay-bytes").await.unwrap();
+        assert!(store.exists(&key).await.unwrap());
+        store.delete(&key).await.unwrap();
+        assert!(!store.exists(&key).await.unwrap());
+        assert_eq!(store.get(&key).await.unwrap(), None);
+        // Idempotent.
+        store.delete(&key).await.unwrap();
 
         let _ = tokio::fs::remove_dir_all(&root).await;
     }

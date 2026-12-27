@@ -41,6 +41,13 @@ impl RenditionStore for MemoryStore {
     fn exists<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<bool, StorageError>> {
         Box::pin(async move { Ok(self.map.lock().unwrap().contains_key(key)) })
     }
+
+    fn delete<'a>(&'a self, key: &'a str) -> BoxFuture<'a, Result<(), StorageError>> {
+        Box::pin(async move {
+            self.map.lock().unwrap().remove(key);
+            Ok(())
+        })
+    }
 }
 
 pub struct TestClient {
@@ -104,6 +111,28 @@ impl TestClient {
         )
         .with_contribution_limit(per_minute);
         Self::enroll_with(state).await
+    }
+
+    /// Build a client whose in-memory store is shared with the caller, so
+    /// tests can assert on stored relay bytes (M4 slice 4).
+    pub async fn with_shared_store(pool: PgPool) -> (Self, String, Arc<MemoryStore>) {
+        let store = Arc::new(MemoryStore::default());
+        let state = AppState::new(pool, 1000, store.clone(), 10 * 1024 * 1024);
+        let (client, code) = Self::enroll_with(state).await;
+        (client, code, store)
+    }
+
+    /// Build a client with a shared store and a small file-relay size cap
+    /// (M4 slice 4 size-limit tests).
+    pub async fn with_relay_limit(
+        pool: PgPool,
+        max_file_relay_bytes: usize,
+    ) -> (Self, String, Arc<MemoryStore>) {
+        let store = Arc::new(MemoryStore::default());
+        let state = AppState::new(pool, 1000, store.clone(), 10 * 1024 * 1024)
+            .with_max_file_relay_bytes(max_file_relay_bytes);
+        let (client, code) = Self::enroll_with(state).await;
+        (client, code, store)
     }
 
     async fn enroll_with(state: AppState) -> (Self, String) {
