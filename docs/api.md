@@ -41,6 +41,7 @@ crosses the network unencrypted. Localhost development may use plain HTTP.
 | `GET /audit` | bearer | List the 100 most recent audit entries |
 | `GET /health` | none | Liveness probe (`ok`) |
 | `GET /version` | none | Version report: `{"api_version": "1", "hub_version": "..."}` — see [versioning.md](versioning.md) |
+| `GET /events` | bearer | Change-notification stream (SSE): server-sent hints that a project's change log grew — see [Change notifications](#change-notifications-sse-hint-channel) |
 
 Request bodies: `enroll`/`pair`/`recover` take `{"api_key": "<64 hex
 chars>", "label": "..."}` (the client-generated key); `pair`/`recover` also
@@ -328,3 +329,56 @@ The project audit view therefore lists each conflict and its chosen outcome,
 as the sync spec's audit scenario requires. The report endpoint does not
 validate that a reported outcome matches a real detected conflict (audit is
 attribution, not enforcement — approved open point 3).
+
+## Change notifications (SSE hint channel)
+
+`GET /api/v1/events` opens a **Server-Sent Events** stream on which the Hub
+sends **hints** that a project's change log grew — so a client can pull
+immediately instead of waiting for its next scheduled sync. Added by the
+change-notifications change; additive per [versioning.md](versioning.md).
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| `GET /api/v1/events` | bearer | Long-lived SSE stream, one multiplexed stream per API key, carrying hints only for projects the key collaborates on |
+
+**Hints, not data.** Events carry the project id and a sequence number —
+never change payloads. The client responds by pulling
+(`GET /api/v1/projects/{id}/changes?since=<cursor>`), exactly as without
+the channel; the change log stays authoritative and conflict
+detection/resolution is untouched. Hints are **best-effort**: a missed hint
+costs nothing because the next regular pull retrieves everything, and pull
+behavior is identical whether or not any stream is open.
+
+**Event format** (SSE `event:`/`data:` lines; `data` is JSON):
+
+```
+event: head
+data: {"project_id":"<uuid>","seq":<n>}
+
+event: changes
+data: {"project_id":"<uuid>","seq":<n>}
+```
+
+- `head` — sent once per joined project right after the stream opens: the
+  current head seq of that project's change log. A reconnecting client
+  compares each `head.seq` with its stored cursor and pulls if behind,
+  which covers hints missed while disconnected. Also sent when membership
+  gains a project (within one heartbeat interval).
+- `changes` — sent when a change record is appended to a project's log
+  (push, project-deletion tombstone); `seq` is the new head.
+- Heartbeat — SSE comment lines (`: ping`) about every 20 seconds keep
+  proxies and NAT state tables from dropping idle streams.
+
+**Authorization.** The stream uses the same bearer auth as REST; hints are
+sent only for projects the key currently collaborates on (membership
+re-checked at send time, so removals take effect immediately). A
+non-collaborator never receives hints — or project ids — for projects it
+cannot sync. Opening and closing a stream is audit-logged
+(`events.connect` / `events.disconnect`).
+
+**Limits.** The stream is one long-lived request, so it is exempt from the
+per-minute request limiter; instead, concurrent streams per API key are
+capped (default 4, `HUB_MAX_EVENT_STREAMS_PER_KEY`) with `429
+too_many_streams` beyond the cap. Behind a reverse proxy, see
+[docs/deployment.md](deployment.md) — nginx needs `proxy_buffering off` for
+this location.

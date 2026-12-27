@@ -22,14 +22,15 @@ branches, merged in order. No implementation before this change is approved and 
 
 ## Slice 2 — Docs + live smoke
 
-- [ ] `docs/api.md`: events endpoint, event format, semantics (hints not data, pull
+- [x] `docs/api.md`: events endpoint, event format, semantics (hints not data, pull
       remains authoritative)
-- [ ] `docs/deployment.md`: nginx `proxy_buffering off` + `proxy_read_timeout` for the
+- [x] `docs/deployment.md`: nginx `proxy_buffering off` + `proxy_read_timeout` for the
       events location; Caddy note; TLS interaction unchanged
-- [ ] `docs/versioning.md` noted as additive if the policy page lists endpoint classes
-- [ ] Live smoke: `curl -N` stream observes a hint pushed by a second client (recorded
-      in the PR)
-- [ ] All five checks green
+- [x] `docs/versioning.md` noted as additive if the policy page lists endpoint classes
+      (already covered: new endpoints are additive/minor — no page change needed)
+- [x] Live smoke: `curl -N` stream observes a hint pushed by a second client (recorded
+      in the PR) — performed in slice 1, recorded in PR #52
+- [x] All five checks green
 
 ## Slice 3 — Finale
 

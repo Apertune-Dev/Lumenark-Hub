@@ -150,6 +150,17 @@ server {
         proxy_pass http://127.0.0.1:8080;
         proxy_set_header Host $host;
     }
+
+    # Change-notification stream (SSE): disable buffering and raise the
+    # read timeout, otherwise hints buffer until the proxy buffer fills
+    # and idle streams are cut. Caddy flushes immediately — no equivalent
+    # setting needed there.
+    location /api/v1/events {
+        proxy_pass http://127.0.0.1:8080;
+        proxy_set_header Host $host;
+        proxy_buffering off;
+        proxy_read_timeout 3600s;
+    }
 }
 server {
     listen 80;
@@ -173,6 +184,12 @@ certbot --nginx -d hub.example.com   # obtains and auto-renews the certificate
   therefore share the loopback bucket. If per-client limits matter, add
   them at the proxy (e.g. nginx `limit_req_zone`/`limit_req`) and raise
   `HUB_RATE_LIMIT_PER_MIN` accordingly.
+- **Notification stream:** `GET /api/v1/events` is a long-lived SSE
+  response. nginx must not buffer it (see the `location /api/v1/events`
+  block above: `proxy_buffering off`, raised `proxy_read_timeout`);
+  Caddy flushes immediately. The stream is exempt from the Hub's
+  per-minute request limiter and bounded by the per-key stream cap
+  (`HUB_MAX_EVENT_STREAMS_PER_KEY`) instead.
 - **Escape hatch:** `HUB_REQUIRE_TLS=0` disables the Hub's own refusal
   (default `1`). Use it only for topology A or exotic setups (e.g. a
   remote TLS proxy) — with the caveat that the Hub then accepts plain HTTP
@@ -195,6 +212,7 @@ All configuration is environment-only; the container image sets
 | `HUB_MAX_FILE_RELAY_BYTES` | `536870912` (512 MiB) | File-relay upload cap (originals are large) |
 | `HUB_FILE_REQUEST_TTL_SECONDS` | `604800` (7 days) | Stale file-request TTL for housekeeping |
 | `HUB_REQUIRE_TLS` | `1` | `0` disables plain-HTTP refusal for non-loopback peers |
+| `HUB_MAX_EVENT_STREAMS_PER_KEY` | `4` | Concurrent change-notification streams allowed per API key (429 beyond) |
 
 ## Bare metal (.deb / .rpm packages)
 
