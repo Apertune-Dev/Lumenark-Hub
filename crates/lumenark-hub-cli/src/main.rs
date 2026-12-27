@@ -13,11 +13,13 @@ const USAGE: &str = "lumenark-hub-cli — dev-only tool (never deployed)
 Usage:
   lumenark-hub-cli keygen
   lumenark-hub-cli sign --key <secret-hex> --key-id <uuid> --path <path>
-                        [--method GET] [--body <string>] [--nonce <hex>]
-                        [--timestamp <unix-secs>]
+                        [--method GET] [--body <string>] [--body-file <path>]
+                        [--nonce <hex>] [--timestamp <unix-secs>]
 
 keygen  Print a dev keypair (secret_key_hex, public_key_hex).
-sign    Print x-lumenark-* headers for a signed request (design §4).";
+sign    Print x-lumenark-* headers for a signed request (design §4).
+        --body-file reads the request body from a file (binary-safe;
+        prefer it over --body for image uploads).";
 
 fn main() -> ExitCode {
     match run() {
@@ -67,6 +69,7 @@ fn sign(args: &[String]) -> Result<(), String> {
     let mut method = "GET".to_string();
     let mut path: Option<String> = None;
     let mut body = String::new();
+    let mut body_file: Option<String> = None;
     let mut nonce: Option<String> = None;
     let mut timestamp: Option<String> = None;
 
@@ -78,6 +81,7 @@ fn sign(args: &[String]) -> Result<(), String> {
             "--method" => method = option_value(args, &mut i, "--method")?,
             "--path" => path = Some(option_value(args, &mut i, "--path")?),
             "--body" => body = option_value(args, &mut i, "--body")?,
+            "--body-file" => body_file = Some(option_value(args, &mut i, "--body-file")?),
             "--nonce" => nonce = Some(option_value(args, &mut i, "--nonce")?),
             "--timestamp" => timestamp = Some(option_value(args, &mut i, "--timestamp")?),
             other => return Err(format!("unknown option '{other}'")),
@@ -102,13 +106,22 @@ fn sign(args: &[String]) -> Result<(), String> {
     });
     let timestamp = timestamp.unwrap_or_else(|| chrono::Utc::now().timestamp().to_string());
 
+    // Binary bodies cannot travel through argv (std::env::args is UTF-8),
+    // so --body-file reads them from disk instead.
+    let body_bytes: Vec<u8> = match &body_file {
+        Some(path) => {
+            std::fs::read(path).map_err(|err| format!("cannot read body file {path}: {err}"))?
+        }
+        None => body.into_bytes(),
+    };
+
     let canonical = canonical_string(
         Algorithm::Ed25519V1,
         &method,
         &path,
         &timestamp,
         &nonce,
-        body.as_bytes(),
+        &body_bytes,
     );
     let signature = signing.sign(canonical.as_bytes());
 

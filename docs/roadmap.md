@@ -2,17 +2,17 @@
 
 This file is the **only** place where project status is recorded.
 
-**Current status: M1 complete, M2 in apply.** Milestones become binding through the
-OpenSpec workflow (propose → apply → archive). The first OpenSpec change (M1 core server
-& identity) is complete and archived; the second (M2 web gallery) is approved and in
-the apply phase — see the milestone table.
+**Current status: M1 and M2 complete.** Milestones become binding through the
+OpenSpec workflow (propose → apply → archive). The first two OpenSpec changes (M1 core
+server & identity, M2 web gallery) are complete and archived — see the milestone
+table. M3 (sharing management) is next.
 
 ## Milestones
 
 | Milestone | Scope | Status |
 |---|---|---|
 | M1: Core server & identity | Rust HTTP API skeleton, PostgreSQL schema and migrations, device key generation/verification, owner enrollment, device pairing (single-use, short-lived codes), key revocation, owner key recovery flow | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m1-core-server-identity/proposal.md) |
-| M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | 🔨 Apply phase in progress — [change](../openspec/changes/m2-web-gallery/proposal.md) |
+| M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m2-web-gallery/proposal.md) |
 | M3: Sharing | Share creation from the Lumenark UI, permission tiers (`read`, `comment`, `comment+rate`), expiration dates, revocation, guest display-name prompt, comment/rating/color-tag contributions, guest contribution lifecycle (edit/delete/moderation), live share content, guest feedback sync to the owner's catalog | 📋 Planned |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection | 📋 Planned |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📋 Planned |
@@ -44,8 +44,8 @@ with the M2 change on 2026-12-27; M2 galleries are view-only (OQ-6, revisit in M
 
 ## Known gaps
 
-- M1 is complete on `main`; M2 is in the apply phase; M3–M6 requirements remain
-  unverified against running code.
+- M1 and M2 are complete on `main`; M3–M6 requirements remain unverified
+  against running code.
 - The Lumenark desktop app does not yet expose the Share dialog, Hub connection settings,
   conflict resolution dialog, or the "adopt guest rating/label" action (ADR-007) — those
   are Lumenark-side changes that must be coordinated with the Lumenark repository and its

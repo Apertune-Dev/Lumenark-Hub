@@ -97,7 +97,9 @@ nonce + body hash; query parameters are validated server-side but not signed
 | `GET /api/v1/shares` | List own shares (never includes tokens or token hashes) |
 | `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
 
-Rendition uploads carry raw image bytes as the request body. `format` must be
+Rendition uploads carry raw image bytes as the request body; sign them with
+`lumenark-hub-cli sign --body-file <path>` (binary-safe — `--body` cannot carry
+non-UTF-8 bytes through argv). `format` must be
 `jpeg` or `webp` and must match the sniffed magic bytes; the size limit is
 `HUB_MAX_RENDITION_BYTES` (default 10 MiB, exceeded → `413 too_large`).
 `width`/`height` are client-declared (the Lumenark app renders renditions;
