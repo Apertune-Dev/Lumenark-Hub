@@ -95,6 +95,22 @@ pub fn router(state: AppState) -> Router {
         .route("/{token}/photos/{photo_id}/comments", post(add_comment))
         .route("/{token}/photos/{photo_id}/ratings", post(add_rating))
         .route("/{token}/photos/{photo_id}/color-tags", post(add_color_tag))
+        .route(
+            "/{token}/photos/{photo_id}/comments/{comment_id}/edit",
+            post(edit_comment),
+        )
+        .route(
+            "/{token}/photos/{photo_id}/comments/{comment_id}/delete",
+            post(delete_comment),
+        )
+        .route(
+            "/{token}/photos/{photo_id}/ratings/{rating_id}/delete",
+            post(delete_rating),
+        )
+        .route(
+            "/{token}/photos/{photo_id}/color-tags/{tag_id}/delete",
+            post(delete_color_tag),
+        )
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             contribution_rate_limit,
@@ -155,8 +171,10 @@ async fn detail(
     // The route pattern has two parameters ({token} and {photo_id}); the
     // token is already resolved by the middleware, so it is ignored here.
     Path((_, photo_id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
 ) -> Result<Html<String>, ApiError> {
     let mut conn = state.pool.acquire().await?;
+    let guest_author = guest_author_if_session(&mut conn, &ctx, &headers).await?;
     let photo = db::find_photo(&mut conn, photo_id)
         .await?
         .filter(|p| p.collection_id == ctx.share.collection_id)
@@ -184,6 +202,7 @@ async fn detail(
             &rendition,
             &metadata,
             &comments,
+            guest_author.as_deref(),
         )
         .into_string(),
     ))
@@ -359,6 +378,7 @@ fn detail_page(
     rendition: &db::RenditionRow,
     metadata: &serde_json::Value,
     comments: &[db::CommentRow],
+    guest_author: Option<&str>,
 ) -> MaudHtml {
     let token = &ctx.token;
     let title = if photo.title.trim().is_empty() {
@@ -405,6 +425,24 @@ fn detail_page(
                                     (format!(" — {}", comment.created_at.format("%Y-%m-%d %H:%M UTC")))
                                 }
                                 p { (comment.body.as_str()) }
+                                @if guest_author == Some(comment.author_name.as_str()) {
+                                    form.contribution method="post" action=(format!(
+                                        "/s/{token}/photos/{}/comments/{}/edit",
+                                        photo.id, comment.id
+                                    )) {
+                                        label { "Edit your comment" }
+                                        textarea name="body" maxlength="2000" required {
+                                            (comment.body.as_str())
+                                        }
+                                        button type="submit" { "Save edit" }
+                                    }
+                                    form.contribution method="post" action=(format!(
+                                        "/s/{token}/photos/{}/comments/{}/delete",
+                                        photo.id, comment.id
+                                    )) {
+                                        button type="submit" { "Delete my comment" }
+                                    }
+                                }
                             }
                         }
                     }
@@ -573,8 +611,9 @@ async fn add_comment(
     State(state): State<AppState>,
     Extension(ctx): Extension<GalleryShare>,
     Path((_, photo_id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
     ContributionPayload(req): ContributionPayload<CommentRequest>,
-) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+) -> Result<Response, ApiError> {
     require_tier(&ctx, &["comment", "comment+rate"])?;
     let author = valid_author_name(&req.author_name)?;
     let body = req.body.trim();
@@ -584,17 +623,33 @@ async fn add_comment(
     }
     let mut conn = state.pool.acquire().await?;
     ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
-    let id = db::add_comment(&mut conn, ctx.share.id, photo_id, author, body).await?;
+    let session = resolve_guest_session(&mut conn, &ctx, &headers, author).await?;
+    let id = db::add_comment(
+        &mut conn,
+        ctx.share.id,
+        photo_id,
+        session.author_name(),
+        body,
+    )
+    .await?;
     db::record_audit(&mut conn, None, "comment.add", Some(id)).await?;
-    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
+    let response = contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "id": id }),
+        StatusCode::CREATED,
+    );
+    Ok(with_guest_cookie(response, &ctx, session.issued_secret()))
 }
 
 async fn add_rating(
     State(state): State<AppState>,
     Extension(ctx): Extension<GalleryShare>,
     Path((_, photo_id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
     ContributionPayload(req): ContributionPayload<RatingRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     require_tier(&ctx, &["comment+rate"])?;
     let author = valid_author_name(&req.author_name)?;
     if !(1..=5).contains(&req.value) {
@@ -602,21 +657,33 @@ async fn add_rating(
     }
     let mut conn = state.pool.acquire().await?;
     ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
-    let row =
-        db::upsert_rating(&mut conn, ctx.share.id, photo_id, author, req.value as i32).await?;
+    let session = resolve_guest_session(&mut conn, &ctx, &headers, author).await?;
+    let row = db::upsert_rating(
+        &mut conn,
+        ctx.share.id,
+        photo_id,
+        session.author_name(),
+        req.value as i32,
+    )
+    .await?;
     db::record_audit(&mut conn, None, "rating.set", Some(photo_id)).await?;
-    Ok(Json(serde_json::json!({
-        "value": row.value,
-        "revision": row.revision,
-    })))
+    let response = contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "value": row.value, "revision": row.revision }),
+        StatusCode::OK,
+    );
+    Ok(with_guest_cookie(response, &ctx, session.issued_secret()))
 }
 
 async fn add_color_tag(
     State(state): State<AppState>,
     Extension(ctx): Extension<GalleryShare>,
     Path((_, photo_id)): Path<(String, Uuid)>,
+    headers: HeaderMap,
     ContributionPayload(req): ContributionPayload<ColorTagRequest>,
-) -> Result<Json<serde_json::Value>, ApiError> {
+) -> Result<Response, ApiError> {
     require_tier(&ctx, &["comment+rate"])?;
     let author = valid_author_name(&req.author_name)?;
     let color = req.color.trim();
@@ -628,12 +695,24 @@ async fn add_color_tag(
     }
     let mut conn = state.pool.acquire().await?;
     ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
-    let row = db::upsert_color_tag(&mut conn, ctx.share.id, photo_id, author, color).await?;
+    let session = resolve_guest_session(&mut conn, &ctx, &headers, author).await?;
+    let row = db::upsert_color_tag(
+        &mut conn,
+        ctx.share.id,
+        photo_id,
+        session.author_name(),
+        color,
+    )
+    .await?;
     db::record_audit(&mut conn, None, "color_tag.set", Some(photo_id)).await?;
-    Ok(Json(serde_json::json!({
-        "color": row.color,
-        "revision": row.revision,
-    })))
+    let response = contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "color": row.color, "revision": row.revision }),
+        StatusCode::OK,
+    );
+    Ok(with_guest_cookie(response, &ctx, session.issued_secret()))
 }
 
 /// Contribution forms for the detail page, gated by the share's tier. The
@@ -679,4 +758,346 @@ fn contribution_forms(ctx: &GalleryShare, photo_id: Uuid) -> MaudHtml {
             }
         }
     }
+}
+
+// ---------------------------------------------------------------------------
+// Guest sessions & lifecycle (M3 design §3–§4).
+// ---------------------------------------------------------------------------
+
+/// Result of resolving a guest session for a contribution (M3 design §3).
+enum GuestSessionResolution {
+    /// Existing cookie session; contributions are attributed to this name.
+    Existing(String),
+    /// Newly claimed name; the response must set this cookie secret.
+    Issued {
+        author_name: String,
+        secret: [u8; 32],
+    },
+}
+
+impl GuestSessionResolution {
+    fn author_name(&self) -> &str {
+        match self {
+            Self::Existing(name) => name,
+            Self::Issued { author_name, .. } => author_name,
+        }
+    }
+
+    fn issued_secret(&self) -> Option<&[u8; 32]> {
+        match self {
+            Self::Existing(_) => None,
+            Self::Issued { secret, .. } => Some(secret),
+        }
+    }
+}
+
+/// Read the `lumenark_guest` cookie value from request headers.
+fn guest_cookie_secret(headers: &HeaderMap) -> Option<&str> {
+    let cookie = headers.get(header::COOKIE)?.to_str().ok()?;
+    cookie
+        .split(';')
+        .filter_map(|part| part.trim().split_once('='))
+        .find_map(|(name, value)| (name == "lumenark_guest").then_some(value))
+}
+
+/// Resolve the guest session for a contribution: verify an existing cookie
+/// session (the request's author_name must match it), or claim the display
+/// name and issue a new session secret (M3 design §3).
+async fn resolve_guest_session(
+    conn: &mut PgConnection,
+    ctx: &GalleryShare,
+    headers: &HeaderMap,
+    author_name: &str,
+) -> Result<GuestSessionResolution, ApiError> {
+    if let Some(secret) = guest_cookie_secret(headers) {
+        let hash = lumenark_hub_core::sha256_bytes(secret.as_bytes());
+        let session = db::find_guest_session_by_secret(conn, ctx.share.id, &hash)
+            .await?
+            .ok_or_else(|| {
+                ApiError::new(
+                    StatusCode::FORBIDDEN,
+                    "invalid_session",
+                    "invalid guest session",
+                )
+            })?;
+        if session.author_name != author_name {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "author_mismatch",
+                "author_name does not match your guest session",
+            ));
+        }
+        return Ok(GuestSessionResolution::Existing(session.author_name));
+    }
+    // No cookie: claim the name if free, otherwise reject impersonation.
+    if db::find_guest_session_by_name(conn, ctx.share.id, author_name)
+        .await?
+        .is_some()
+    {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "author_claimed",
+            "display name already in use in this share; use your own browser \
+             session or pick another name",
+        ));
+    }
+    let mut secret = [0u8; 32];
+    rand::fill(&mut secret);
+    // Hash the hex encoding — the exact string the browser sends back in
+    // the cookie — so issuance and resolution hash the same bytes.
+    let secret_hex = lumenark_hub_core::to_hex(&secret);
+    let hash = lumenark_hub_core::sha256_bytes(secret_hex.as_bytes());
+    // The row expires with the share as known at issuance; enforcement
+    // follows the share's current expiration (share middleware), so a PATCH
+    // extension also extends existing sessions.
+    db::create_guest_session(conn, ctx.share.id, author_name, &hash, ctx.share.expires_at).await?;
+    Ok(GuestSessionResolution::Issued {
+        author_name: author_name.to_string(),
+        secret,
+    })
+}
+
+/// Verify the guest session cookie and return the session's author name
+/// (edit/delete endpoints require a session).
+async fn require_guest_session(
+    conn: &mut PgConnection,
+    ctx: &GalleryShare,
+    headers: &HeaderMap,
+) -> Result<String, ApiError> {
+    let Some(secret) = guest_cookie_secret(headers) else {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "session_required",
+            "guest session cookie required",
+        ));
+    };
+    let hash = lumenark_hub_core::sha256_bytes(secret.as_bytes());
+    let session = db::find_guest_session_by_secret(conn, ctx.share.id, &hash)
+        .await?
+        .ok_or_else(|| {
+            ApiError::new(
+                StatusCode::FORBIDDEN,
+                "invalid_session",
+                "invalid guest session",
+            )
+        })?;
+    Ok(session.author_name)
+}
+
+/// The session's author name when a valid cookie is present (detail page
+/// rendering of own-comment forms); None otherwise.
+async fn guest_author_if_session(
+    conn: &mut PgConnection,
+    ctx: &GalleryShare,
+    headers: &HeaderMap,
+) -> Result<Option<String>, ApiError> {
+    let Some(secret) = guest_cookie_secret(headers) else {
+        return Ok(None);
+    };
+    let hash = lumenark_hub_core::sha256_bytes(secret.as_bytes());
+    Ok(db::find_guest_session_by_secret(conn, ctx.share.id, &hash)
+        .await?
+        .map(|session| session.author_name))
+}
+
+/// Attach a newly issued guest session cookie to a response (M3 design §3).
+fn with_guest_cookie(
+    mut response: Response,
+    ctx: &GalleryShare,
+    secret: Option<&[u8; 32]>,
+) -> Response {
+    if let Some(secret) = secret {
+        let cookie = format!(
+            "lumenark_guest={}; HttpOnly; SameSite=Lax; Path=/s/{}",
+            lumenark_hub_core::to_hex(secret),
+            ctx.token
+        );
+        match header::HeaderValue::from_str(&cookie) {
+            Ok(value) => {
+                response.headers_mut().append(header::SET_COOKIE, value);
+            }
+            Err(err) => eprintln!("lumenark-hub: cookie build failed: {err}"),
+        }
+    }
+    response
+}
+
+/// Contribution response shape (M3 design §4): form-encoded requests get a
+/// 303 redirect back to the detail page (no-JS browser flow); JSON clients
+/// keep JSON responses.
+fn contribution_response(
+    ctx: &GalleryShare,
+    headers: &HeaderMap,
+    photo_id: Uuid,
+    json: serde_json::Value,
+    status: StatusCode,
+) -> Response {
+    let is_form = headers
+        .get(header::CONTENT_TYPE)
+        .and_then(|value| value.to_str().ok())
+        .map(|value| value.starts_with("application/x-www-form-urlencoded"))
+        .unwrap_or(false);
+    if is_form {
+        let location = format!("/s/{}/photos/{}", ctx.token, photo_id);
+        return (StatusCode::SEE_OTHER, [(header::LOCATION, location)]).into_response();
+    }
+    (status, Json(json)).into_response()
+}
+
+#[derive(Deserialize)]
+pub struct CommentEditRequest {
+    body: String,
+}
+
+/// Guest edit of their own comment (M3 design §4): revision + 1, original
+/// author and creation time preserved.
+async fn edit_comment(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id, comment_id)): Path<(String, Uuid, Uuid)>,
+    headers: HeaderMap,
+    ContributionPayload(req): ContributionPayload<CommentEditRequest>,
+) -> Result<Response, ApiError> {
+    require_tier(&ctx, &["comment", "comment+rate"])?;
+    let body = req.body.trim();
+    let body_len = body.chars().count();
+    if body_len == 0 || body_len > 2000 {
+        return Err(ApiError::bad_request("body must be 1-2000 characters"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let comment = db::find_comment(&mut conn, comment_id)
+        .await?
+        .ok_or_else(|| not_found("comment"))?;
+    if comment.share_id != ctx.share.id || comment.photo_id != photo_id {
+        return Err(not_found("comment"));
+    }
+    let author = require_guest_session(&mut conn, &ctx, &headers).await?;
+    if comment.author_name != author {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "you can only edit your own contributions",
+        ));
+    }
+    if !db::update_comment_body(&mut conn, comment_id, body).await? {
+        return Err(not_found("comment"));
+    }
+    db::record_audit(&mut conn, None, "comment.edit", Some(comment_id)).await?;
+    let revision = db::find_comment(&mut conn, comment_id)
+        .await?
+        .map(|c| c.revision)
+        .unwrap_or(0);
+    Ok(contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "id": comment_id, "revision": revision }),
+        StatusCode::OK,
+    ))
+}
+
+/// Guest delete of their own comment (tombstone; M3 design §4).
+async fn delete_comment(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id, comment_id)): Path<(String, Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_tier(&ctx, &["comment", "comment+rate"])?;
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let comment = db::find_comment(&mut conn, comment_id)
+        .await?
+        .ok_or_else(|| not_found("comment"))?;
+    if comment.share_id != ctx.share.id || comment.photo_id != photo_id {
+        return Err(not_found("comment"));
+    }
+    let author = require_guest_session(&mut conn, &ctx, &headers).await?;
+    if comment.author_name != author {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "you can only delete your own contributions",
+        ));
+    }
+    db::set_comment_tombstone(&mut conn, comment_id, true).await?;
+    db::record_audit(&mut conn, None, "comment.delete", Some(comment_id)).await?;
+    Ok(contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "id": comment_id, "deleted": true }),
+        StatusCode::OK,
+    ))
+}
+
+/// Guest delete of their own rating (hidden flag; M3 design §4).
+async fn delete_rating(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id, rating_id)): Path<(String, Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_tier(&ctx, &["comment+rate"])?;
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let rating = db::find_rating(&mut conn, rating_id)
+        .await?
+        .ok_or_else(|| not_found("rating"))?;
+    if rating.share_id != ctx.share.id || rating.photo_id != photo_id {
+        return Err(not_found("rating"));
+    }
+    let author = require_guest_session(&mut conn, &ctx, &headers).await?;
+    if rating.author_name != author {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "you can only delete your own contributions",
+        ));
+    }
+    db::set_rating_hidden(&mut conn, rating_id, true).await?;
+    db::record_audit(&mut conn, None, "rating.delete", Some(rating_id)).await?;
+    Ok(contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "id": rating_id, "deleted": true }),
+        StatusCode::OK,
+    ))
+}
+
+/// Guest delete of their own color tag (hidden flag; M3 design §4).
+async fn delete_color_tag(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id, tag_id)): Path<(String, Uuid, Uuid)>,
+    headers: HeaderMap,
+) -> Result<Response, ApiError> {
+    require_tier(&ctx, &["comment+rate"])?;
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let tag = db::find_color_tag(&mut conn, tag_id)
+        .await?
+        .ok_or_else(|| not_found("color tag"))?;
+    if tag.share_id != ctx.share.id || tag.photo_id != photo_id {
+        return Err(not_found("color tag"));
+    }
+    let author = require_guest_session(&mut conn, &ctx, &headers).await?;
+    if tag.author_name != author {
+        return Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            "you can only delete your own contributions",
+        ));
+    }
+    db::set_color_tag_hidden(&mut conn, tag_id, true).await?;
+    db::record_audit(&mut conn, None, "color_tag.delete", Some(tag_id)).await?;
+    Ok(contribution_response(
+        &ctx,
+        &headers,
+        photo_id,
+        serde_json::json!({ "id": tag_id, "deleted": true }),
+        StatusCode::OK,
+    ))
 }

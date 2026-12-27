@@ -19,20 +19,20 @@ unittests) must be green before each PR.
 
 ## Share management
 
-- [ ] `PATCH /api/v1/shares/{id}` (tier, expiration; future-only validation;
+- [x] `PATCH /api/v1/shares/{id}` (tier, expiration; future-only validation;
   audit `share.update`)
-- [ ] `GET /api/v1/shares` extended with contribution counts (visible only)
+- [x] `GET /api/v1/shares` extended with contribution counts (visible only)
 
 ## Guest session & lifecycle
 
-- [ ] Guest session issuance on first contribution (hashed secret, session
+- [x] Guest session issuance on first contribution (hashed secret, session
   cookie HttpOnly/SameSite=Lax, row expires with the share)
-- [ ] Display-name claiming: contributions under a claimed name require the
+- [x] Display-name claiming: contributions under a claimed name require the
   matching session (403 otherwise)
-- [ ] Guest comment edit (revision + 1, author/created_at preserved) and delete
+- [x] Guest comment edit (revision + 1, author/created_at preserved) and delete
   (tombstone); rating/color-tag edit via upsert with session check; delete via
   hidden flag
-- [ ] Form-encoded requests answered with 303 redirect to the detail page;
+- [x] Form-encoded requests answered with 303 redirect to the detail page;
   JSON clients keep JSON
 
 ## Owner moderation

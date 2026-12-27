@@ -1033,7 +1033,7 @@ pub async fn list_moderation_color_tags(
 }
 
 /// Visible contribution counts of a share (hidden/tombstoned excluded).
-#[derive(Debug, Clone, Copy, FromRow)]
+#[derive(Debug, Clone, Copy, FromRow, serde::Serialize)]
 pub struct ContributionCounts {
     pub comments: i64,
     pub ratings: i64,

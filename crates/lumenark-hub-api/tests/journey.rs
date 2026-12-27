@@ -36,7 +36,9 @@ async fn complete_owner_to_guest_journey(pool: PgPool) {
         .unwrap();
     assert_eq!(client.send(request).await.status(), StatusCode::OK);
 
-    // Guest: contribute with a display name (browser form style).
+    // Guest: contribute with a display name (browser form style). Form posts
+    // redirect back to the detail page (303) and the first contribution
+    // issues the guest session cookie (M3 design §3–§4).
     let base = format!("/s/{token}/photos/{photo}");
     let response = post_form(
         &client,
@@ -44,14 +46,16 @@ async fn complete_owner_to_guest_journey(pool: PgPool) {
         "author_name=Happy+Client&body=Approved",
     )
     .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
-    let response = post_form(
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    let guest_cookie = guest_cookie(&response).expect("first contribution issues a session");
+    let response = post_form_cookie(
         &client,
         &format!("{base}/ratings"),
         "author_name=Happy+Client&value=5",
+        Some(&guest_cookie),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
 
     // Guest: the thread now shows the contribution.
     let request = Request::get(format!("/s/{token}/photos/{photo}"))

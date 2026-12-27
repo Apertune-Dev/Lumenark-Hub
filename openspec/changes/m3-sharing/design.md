@@ -161,3 +161,36 @@ design of record.
   the new `RatingEntryRow`/`ColorTagEntryRow`. `update_share` uses COALESCE so
   unset fields keep their values. Postgres `timestamptz` truncates to
   microseconds — tests compare at that precision.
+- **Slice 2 (share management).** `PATCH /api/v1/shares/{id}` implemented with
+  future-only expiration validation and `share.update` audit entries; the
+  MethodRouter `.patch()` method needs no extra import. `GET /api/v1/shares`
+  now embeds `contribution_counts` (visible only) — `ContributionCounts`
+  gained `serde::Serialize` so the API embeds the db type directly. Counts are
+  computed per share in the handler (owner-scale N+1, acceptable). Four new
+  end-to-end tests: tier change enforced on the next request (both
+  directions), expiration extension restoring access after 410, patch
+  validation + unknown share 404, visible-only counts + audit.
+- **Slice 3 (guest sessions & lifecycle).** Session cookie
+  `lumenark_guest=<hex>` (HttpOnly; SameSite=Lax; Path=/s/{token}; no Expires —
+  browser-session lifetime). The stored hash is SHA-256 of the hex encoding —
+  the exact string the browser returns — so issuance and verification hash
+  identical bytes. Name claiming: the first contribution without a cookie
+  claims the display name per share; later use without the matching cookie →
+  403 `author_claimed`, cookie/name mismatch → 403 `author_mismatch`, unknown
+  cookie → 403 `invalid_session`, edit/delete without a cookie → 403
+  `session_required`. Enforcement follows the share's *current* expiration
+  (the share middleware runs before any session check), so a PATCH extension
+  revives existing sessions — covered by a test. Comment edit guards
+  `NOT tombstone` in the UPDATE, so editing a tombstoned comment 404s;
+  comment delete sets the tombstone flag, rating/color-tag delete sets the
+  new `hidden` flag. Re-POSTing a rating/color tag after a delete does **not**
+  revive the hidden row (the upsert leaves `hidden` untouched) — only the
+  owner can unhide via slice-4 moderation; flagged for owner review.
+  All lifecycle routes are POST (`.../edit`, `.../delete`) because no-JS HTML
+  forms cannot issue PATCH/DELETE. Form-encoded contribution responses →
+  `303 See Other` with `Location` back to the detail page; JSON clients keep
+  JSON. The detail page renders edit/delete forms only on the session
+  author's own comments. Eight new end-to-end tests in
+  `tests/guest_lifecycle.rs`; the existing contribution, journey, and
+  share-management tests now thread session cookies (name claiming) and
+  expect 303 for form posts.
