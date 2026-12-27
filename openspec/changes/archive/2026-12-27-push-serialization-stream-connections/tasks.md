@@ -30,8 +30,8 @@ is approved and merged (ADR-002).
 
 ## Slice 3 — Finale
 
-- [ ] Merge the delta (`specs/sync/spec.md`) into `openspec/specs/sync/spec.md`
-- [ ] Archive the change
+- [x] Merge the delta (`specs/sync/spec.md`) into `openspec/specs/sync/spec.md`
+- [x] Archive the change
       (`git mv openspec/changes/push-serialization-stream-connections openspec/changes/archive/<date>-push-serialization-stream-connections/`)
-- [ ] Roadmap row per open point 5 (numbering vs the pending M8/M9 finales)
-- [ ] All five checks green
+- [x] Roadmap row per open point 5 (numbering vs the pending M8/M9 finales)
+- [x] All five checks green
