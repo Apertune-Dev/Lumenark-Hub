@@ -122,6 +122,56 @@ pub async fn find_device_key(
     .await
 }
 
+/// A device key row for bearer authentication (M3.5, design §4): everything
+/// the auth path needs, without the signing-era `public_key` column (NULL for
+/// bearer keys). `DeviceKeyRow` keeps its original shape until the auth-switch
+/// slice migrates it.
+#[derive(Debug, FromRow)]
+pub struct DeviceKeyAuthRow {
+    pub id: Uuid,
+    pub user_id: Uuid,
+    pub label: String,
+    pub algorithm: String,
+    pub created_at: DateTime<Utc>,
+    pub revoked_at: Option<DateTime<Utc>>,
+}
+
+/// Register a device key by its SHA-256 hash (M3.5 bearer model, design §4).
+/// Additive alongside `add_device_key`; the auth-switch slice moves all
+/// callers over and removes the signing-era variant.
+pub async fn add_device_key_with_hash(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    key_hash: &[u8],
+    label: &str,
+    algorithm: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO device_keys (user_id, key_hash, label, algorithm)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(user_id)
+    .bind(key_hash)
+    .bind(label)
+    .bind(algorithm)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find one device key by its SHA-256 hash (M3.5 bearer authentication).
+pub async fn find_device_key_by_hash(
+    conn: &mut PgConnection,
+    key_hash: &[u8],
+) -> Result<Option<DeviceKeyAuthRow>, sqlx::Error> {
+    sqlx::query_as::<_, DeviceKeyAuthRow>(
+        "SELECT id, user_id, label, algorithm, created_at, revoked_at
+         FROM device_keys WHERE key_hash = $1",
+    )
+    .bind(key_hash)
+    .fetch_optional(conn)
+    .await
+}
+
 /// Revoke a device key (sets `revoked_at`); returns whether a row was updated.
 pub async fn revoke_device_key(conn: &mut PgConnection, key_id: Uuid) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
