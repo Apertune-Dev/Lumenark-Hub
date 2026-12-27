@@ -27,8 +27,13 @@ branches, merged in order. No implementation before this change is approved and 
 
 - [x] Image job: build from `Containerfile`, push to `ghcr.io/apertune-dev/lumenark-hub`
       with the version tag (+ `latest` for full releases, per open points 2/3/5)
-- [ ] Dry run: test-tag image pushed, pulls successfully, carries NOTICE; clean up
-      Dry run push verified (pipeline green, image pushed to ghcr); pull verification and deletion of the throwaway 0.0.0-rc.1 image are pending the owner flipping the package visibility to public in org package settings.
+- [x] Dry run: test-tag image pushed, pulls successfully, carries NOTICE; clean up
+      Verified 2026-12-27: pipeline green, image pushed to ghcr, anonymous pull
+      succeeded after the owner made the package public, NOTICE confirmed inside
+      the image; GitHub pre-release + remote/local tags deleted. Deferred by
+      owner decision: the throwaway 0.0.0-rc.1 image remains in ghcr (it is the
+      package's only version — deleting the whole package is safe, it is
+      recreated on the first real tag).
 - [x] `docs/deployment.md`: published-image quickstart (`podman pull ghcr.io/...`)
 - [x] `README.md`: install section points to releases page + ghcr
 - [x] All five checks green
