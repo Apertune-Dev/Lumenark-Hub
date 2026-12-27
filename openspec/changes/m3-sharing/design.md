@@ -1,0 +1,149 @@
+# Design: M3 — Sharing management & contribution lifecycle
+
+Companion to [proposal.md](proposal.md). Implements the remaining Hub-side
+requirements of the sharing spec. Builds on M1 (auth, audit) and M2 (shares,
+gallery, contributions).
+
+## 1. Goals and non-goals
+
+**Goals:** owners can manage shares after creation and moderate guest
+contributions; guests can edit/delete their own contributions within their
+browser session; removed photos disappear from live shares. Everything stays
+server-enforced and audit-logged.
+
+**Non-goals:** desktop Share dialog, catalog feedback sync, passwords,
+never-expires, downloads/watermarking, notifications, gallery display of
+ratings/color tags, hard deletes.
+
+## 2. Share management
+
+- `PATCH /api/v1/shares/{id}` (signed, owner): body `{"tier": "...", "expires_at": "..."}`
+  — either field optional, at least one required. Tier validated against the
+  enum; `expires_at` must be in the future (shortening allowed; past dates
+  rejected — revoke covers instant cutoff). Changes take effect on the next
+  request (share resolution reads the row every time). Audit: `share.update`.
+- `GET /api/v1/shares` extended: each share now includes `contribution_counts`
+  `{"comments": n, "ratings": n, "color_tags": n}` (visible, non-hidden
+  contributions). New db query with filtered counts (subselects per kind).
+- Revocation (M2) unchanged.
+
+## 3. Guest session credential (in-session edit/delete)
+
+The spec requires guests to edit/delete their own contributions "during their
+browser session". Design:
+
+- **Issuance:** on a guest's first contribution in a share, the Hub creates a
+  `guest_sessions` row (share_id + author_name, 256-bit random secret, only its
+  SHA-256 stored) and sets a **session cookie** `lumenark_guest=<secret>` with
+  `HttpOnly; SameSite=Lax; Path=/s/{token}` and **no Expires attribute** — the
+  browser clears it when the browser closes, matching "during their browser
+  session". The server-side row expires with the share.
+- **Name claiming:** the first guest to use a display name in a share claims it.
+  Later contributions under that name require the matching session cookie
+  (403 `author_claimed` otherwise) — prevents impersonating another guest's
+  annotations. A guest without a cookie contributing under an unclaimed name
+  gets a session for that name.
+- **Verification:** edit/delete endpoints read the cookie, hash the secret, and
+  look up the session; the contribution's author_name must match the session's
+  author_name within the same share. Expired share → the share middleware
+  already denies everything.
+- **Cookie flags:** `HttpOnly` (no JS access), `SameSite=Lax` (cross-site POSTs
+  don't carry it), `Secure` added when the deployment is TLS-terminated (M6 docs
+  note; localhost dev exempt). The share token in the URL remains the primary
+  credential; the cookie only gates edit/delete of one's own contributions.
+
+## 4. Contribution lifecycle endpoints
+
+Guest routes (behind share resolution + contribution rate limiting):
+
+- `POST /s/{token}/photos/{photo_id}/comments/{comment_id}/edit` — form field
+  `body`; verifies session ownership; updates body, `revision + 1`, keeps
+  original author and `created_at` (spec). Not allowed on tombstoned comments.
+- `POST /s/{token}/photos/{photo_id}/comments/{comment_id}/delete` — sets
+  `tombstone = true` (reversible by the owner via moderation).
+- Ratings/color tags: editing = re-POSTing to the existing create endpoints
+  with the session cookie (upsert already increments revision); ownership is
+  enforced by the session check above. Delete = `POST .../ratings/{id}/delete`
+  and `.../color-tags/{id}/delete` setting the new `hidden` flag.
+- **Response shape:** form-encoded requests get `303 See Other` back to the
+  detail page (no-JS browser flow); JSON requests keep JSON responses.
+
+Owner routes (signed):
+
+- `GET /api/v1/shares/{id}/contributions` — lists comments (including hidden),
+  ratings, and color tags of the share with author, timestamps, revisions, and
+  hidden/tombstone flags. Ownership check via the share's collection.
+- `PATCH /api/v1/contributions/{kind}/{id}` — body `{"hidden": true|false}`,
+  `kind` ∈ `comments|ratings|color_tags`. Comments map to the existing
+  `tombstone` column; ratings/color tags use the new `hidden` column. Audit:
+  `comment.hide`/`comment.unhide`, `rating.hide`/…, `color_tag.hide`/… with
+  target = contribution id.
+
+Tombstones (not hard deletes) everywhere: recoverable, audit-friendly, and
+propagatable by the M4 sync engine (spec: "Deletions SHALL be tombstones that
+propagate to all synced clients").
+
+## 5. Photo removal (live share content)
+
+- `DELETE /api/v1/photos/{id}` (signed, owner): sets `removed_at = now()`
+  (idempotent soft remove). Audit: `photo.remove`.
+- Gallery queries filter `removed_at IS NULL` (grid count/page); detail,
+  rendition serving, and contribution endpoints 404 on removed photos.
+- Rendition rows and files remain (M4 tombstone propagation, M6 ops cleanup).
+
+## 6. Migration `20261227000104_m3_lifecycle.sql` (append-only)
+
+```sql
+ALTER TABLE photos ADD COLUMN removed_at TIMESTAMPTZ;
+
+ALTER TABLE ratings ADD COLUMN id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE ratings ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX ratings_id_key ON ratings (id);
+
+ALTER TABLE color_tags ADD COLUMN id UUID NOT NULL DEFAULT gen_random_uuid();
+ALTER TABLE color_tags ADD COLUMN hidden BOOLEAN NOT NULL DEFAULT false;
+CREATE UNIQUE INDEX color_tags_id_key ON color_tags (id);
+
+CREATE TABLE guest_sessions (
+    id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
+    share_id UUID NOT NULL REFERENCES shares (id),
+    author_name TEXT NOT NULL,
+    secret_hash BYTEA NOT NULL,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    expires_at TIMESTAMPTZ NOT NULL,
+    UNIQUE (share_id, author_name)
+);
+```
+
+## 7. Security notes
+
+- Guest session secrets: 256-bit random, SHA-256 hashed at rest, HttpOnly
+  SameSite=Lax session cookie; `Secure` under TLS deployments (M6).
+- Name claiming prevents impersonation of another guest's annotations within a
+  share; the share link remains the primary credential.
+- Moderation and share management are signed owner endpoints with ownership
+  checks (404 for foreign resources, no existence leak) and audit entries.
+- Hidden/tombstoned contributions are excluded from gallery rendering but
+  retained for the owner and for M4 sync.
+
+## 8. Spec delta
+
+Sharing spec, Expiration requirement: the OQ-5 parenthetical is replaced with
+the recorded decision (mandatory expiration). No other spec text changes.
+
+## 9. Testing strategy
+
+- db: migration + new/updated queries against real PostgreSQL (counts, session
+  lookup, moderation updates, removed-photo filtering).
+- HTTP end-to-end (real signatures + cookies): share PATCH (tier change enforced
+  on next request, expiration extension restores access), contribution counts,
+  guest session issuance on first contribution, name-claim 403, guest edit
+  (revision increment, author preserved), guest delete (tombstone disappears
+  from thread), owner moderation list + hide/unhide, photo removal (grid/detail/
+  rendition 404), form-post 303 redirects.
+- Journey test extended or a new M3 journey covering the full lifecycle.
+
+## 10. Dependencies
+
+None new. Cookie handling uses axum/http primitives; hashing reuses
+`core::sha256_bytes`; randomness reuses `rand`.

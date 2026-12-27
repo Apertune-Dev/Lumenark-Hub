@@ -21,5 +21,6 @@ what was tried before.
 
 ADR-009 and ADR-010 were accepted with the M2 web-gallery change on 2026-12-27.
 Open decisions that still need an ADR are listed in
-[../roadmap.md](../roadmap.md#open-decisions) (original-file sync, share passwords,
-expiration policy, guest downloads/watermarking for M3, notifications).
+[../roadmap.md](../roadmap.md#open-decisions) (original-file sync only; share
+passwords, expiration policy, downloads/watermarking, and notifications were
+decided on 2026-12-27 — see [../requirements.md](../requirements.md) §7).

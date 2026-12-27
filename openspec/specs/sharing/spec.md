@@ -43,8 +43,8 @@ Each share SHALL have exactly one permission tier:
 ### Requirement: Expiration Date
 
 Each share SHALL have an expiration date-time (UTC) set by the owner. At or after that
-instant, the share SHALL deny all access until the owner extends it. (Whether a
-"never expires" option is allowed is open question OQ-5.)
+instant, the share SHALL deny all access until the owner extends it. (OQ-5 decided
+2026-12-27: expiration is mandatory; there is no "never expires" option.)
 
 #### Scenario: Share reaches its expiration
 - **WHEN** the current time reaches a share's expiration date-time

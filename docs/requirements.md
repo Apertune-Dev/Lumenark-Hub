@@ -248,7 +248,7 @@ These are normative in the OpenSpec specs (primarily `platform`, `identity`,
 | OQ-1 | Should collaboration support syncing original files between collaborators? | Default off; requires explicit owner opt-in per project. Affects storage and bandwidth design. |
 | OQ-2 | Which web frontend framework for the gallery? | **Decided 2026-12-27:** server-rendered Rust templates ([ADR-009](decisions/009-gallery-server-rendered-rust-templates.md)). |
 | OQ-3 | Where are web-sized renditions stored? | **Decided 2026-12-27:** local filesystem behind a storage trait ([ADR-010](decisions/010-rendition-storage-local-filesystem.md)); S3-compatible storage can be added later as another implementation. |
-| OQ-4 | Should shares support optional password protection in addition to the link token? | Would add a second factor for sensitive client proofs. |
-| OQ-5 | May a share have no expiration ("never expires"), or is an expiration date mandatory? | This document assumes owner-set expiration; a "never" option needs an explicit decision. |
-| OQ-6 | May guests download web-sized images, and should shares support watermarking? | **Decided for M2 (2026-12-27):** view-only gallery, no downloads or watermarking; revisit for M3. |
-| OQ-7 | Should the owner be notified of new guest activity (comments, ratings)? | Notification channel undefined; deferrable past M3. |
+| OQ-4 | Should shares support optional password protection in addition to the link token? | **Decided 2026-12-27:** no passwords for now — the 256-bit random link token is the credential and is not easily guessed; revisit via ADR if a concrete need appears. |
+| OQ-5 | May a share have no expiration ("never expires"), or is an expiration date mandatory? | **Decided 2026-12-27:** expiration is mandatory (as shipped in M2); owners extend it via share management (M3). |
+| OQ-6 | May guests download web-sized images, and should shares support watermarking? | **Decided 2026-12-27:** the Hub gallery stays view-only (no download endpoint) with no technical download-prevention measures; watermarking is a Lumenark-app concern, not a Hub one. |
+| OQ-7 | Should the owner be notified of new guest activity (comments, ratings)? | **Decided 2026-12-27:** deferred past M3; no notification channel defined yet. |
