@@ -55,6 +55,7 @@ fn change(
         schema_version: 1,
         payload: serde_json::json!({"value": "x"}),
         tombstone: false,
+        resolution: None,
     }
 }
 

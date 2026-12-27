@@ -1088,6 +1088,7 @@ async fn delete_project(
         schema_version: 1,
         payload: empty_object(),
         tombstone: true,
+        resolution: None,
     };
     db::insert_project_change(&mut tx, &tombstone).await?;
     db::remove_all_collaborators(&mut tx, project_id).await?;
@@ -1252,6 +1253,11 @@ pub struct PushChange {
     payload: serde_json::Value,
     #[serde(default)]
     tombstone: bool,
+    /// M5 resolution marker (OQ-9): only "overwrite" is valid. When present
+    /// AND the change would conflict, the Hub stores it as a resolution
+    /// change record instead of rejecting it.
+    #[serde(default)]
+    resolution: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1298,6 +1304,9 @@ pub struct ChangeRecordResponse {
     schema_version: i32,
     payload: serde_json::Value,
     tombstone: bool,
+    /// M5 resolution marker (OQ-12): null for ordinary changes,
+    /// "overwrite" for resolution change records.
+    resolution: Option<String>,
 }
 
 #[derive(Serialize)]
@@ -1346,6 +1355,7 @@ fn change_response(row: &db::ProjectChangeRow) -> ChangeRecordResponse {
         schema_version: row.schema_version,
         payload: row.payload.clone(),
         tombstone: row.tombstone,
+        resolution: row.resolution.clone(),
     }
 }
 
@@ -1377,12 +1387,24 @@ fn validate_push_change(c: &PushChange) -> Result<(), String> {
     if c.schema_version < 1 {
         return Err("schema_version must be >= 1".to_string());
     }
+    if let Some(resolution) = &c.resolution
+        && resolution != "overwrite"
+    {
+        return Err("resolution must be \"overwrite\" when present".to_string());
+    }
     Ok(())
 }
 
 /// Outcome of the pre-insert checks for one pushed change (push phase 1).
 enum PushPlan {
     Accept(db::NewProjectChange),
+    /// M5 (OQ-9): the change carries the "overwrite" marker AND would
+    /// conflict — stored as a resolution change record with the server
+    /// info kept for the audit entry.
+    AcceptResolution {
+        change: db::NewProjectChange,
+        server: db::ProjectChangeRow,
+    },
     Duplicate(Uuid),
     Conflict {
         id: Uuid,
@@ -1393,9 +1415,35 @@ enum PushPlan {
     Invalid(Uuid, String),
 }
 
+/// Build the db-layer change record for a pushed change.
+fn new_project_change(
+    c: &PushChange,
+    project_id: Uuid,
+    author_key_id: Uuid,
+    author_display_name: &str,
+    resolution: Option<String>,
+) -> db::NewProjectChange {
+    db::NewProjectChange {
+        id: c.id,
+        project_id,
+        record_id: c.record_id,
+        record_type: c.record_type.clone(),
+        field: c.field.clone(),
+        revision: c.revision,
+        author_key_id,
+        author_display_name: author_display_name.to_string(),
+        client_timestamp: c.client_timestamp,
+        schema_version: c.schema_version,
+        payload: c.payload.clone(),
+        tombstone: c.tombstone,
+        resolution,
+    }
+}
+
 /// Validate, dedup, and conflict-check one pushed change against the
-/// pre-push server state (M4 design §3). Conflicting changes are not
-/// stored; resolution flows arrive with M5.
+/// pre-push server state (M4 design §3, M5 design §2). Conflicting changes
+/// are not stored unless they carry the "overwrite" resolution marker
+/// (OQ-9), in which case they are stored as resolution change records.
 async fn plan_push_change(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -1411,7 +1459,7 @@ async fn plan_push_change(
     if db::find_project_change_by_id(conn, c.id).await?.is_some() {
         return Ok(PushPlan::Duplicate(c.id));
     }
-    if let Some(server) = db::find_conflicting_change(
+    let conflicting = db::find_conflicting_change(
         conn,
         project_id,
         c.record_id,
@@ -1419,8 +1467,22 @@ async fn plan_push_change(
         base_cursor,
         c.id,
     )
-    .await?
-    {
+    .await?;
+    if let Some(server) = conflicting {
+        // M5 (OQ-9): marker + conflict → resolution path. Marker without
+        // conflict stores normally (no resolution audit, open point 4).
+        if c.resolution.as_deref() == Some("overwrite") {
+            return Ok(PushPlan::AcceptResolution {
+                change: new_project_change(
+                    c,
+                    project_id,
+                    author_key_id,
+                    author_display_name,
+                    Some("overwrite".to_string()),
+                ),
+                server,
+            });
+        }
         return Ok(PushPlan::Conflict {
             id: c.id,
             record_id: c.record_id,
@@ -1428,30 +1490,26 @@ async fn plan_push_change(
             server,
         });
     }
-    Ok(PushPlan::Accept(db::NewProjectChange {
-        id: c.id,
+    Ok(PushPlan::Accept(new_project_change(
+        c,
         project_id,
-        record_id: c.record_id,
-        record_type: c.record_type.clone(),
-        field: c.field.clone(),
-        revision: c.revision,
         author_key_id,
-        author_display_name: author_display_name.to_string(),
-        client_timestamp: c.client_timestamp,
-        schema_version: c.schema_version,
-        payload: c.payload.clone(),
-        tombstone: c.tombstone,
-    }))
+        author_display_name,
+        None,
+    )))
 }
 
-/// Push a batch of change records (M4 design §3). Per-change results are
-/// returned in request order: accepted (with the Hub-assigned seq),
-/// duplicate (idempotent retry), conflict (same record+field changed on the
-/// server since base_cursor — not stored), or invalid (validation message).
+/// Push a batch of change records (M4 design §3, M5 design §2). Per-change
+/// results are returned in request order: accepted (with the Hub-assigned
+/// seq), duplicate (idempotent retry), conflict (same record+field changed
+/// on the server since base_cursor — not stored), or invalid (validation
+/// message). A change carrying `"resolution": "overwrite"` that would
+/// conflict is stored as a resolution change record instead (M5, OQ-9).
 /// Phase 1 checks every change against the pre-push state so changes within
 /// one batch never conflict with each other; phase 2 inserts accepted
 /// changes in one transaction. Attribution snapshots the author's display
-/// name at write time.
+/// name at write time. Conflict detections and overwrite resolutions are
+/// audit-logged (M5, OQ-11).
 async fn push_changes(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
@@ -1500,20 +1558,74 @@ async fn push_changes(
                     None => PushResult::Duplicate { id: change.id },
                 }
             }
+            PushPlan::AcceptResolution { change, server } => {
+                match db::insert_project_change(&mut tx, &change).await? {
+                    Some(seq) => {
+                        // M5 audit (OQ-9/OQ-11): the resolution overrode a
+                        // detected conflict; log outcome + superseded info.
+                        let details = serde_json::json!({
+                            "project_id": project_id,
+                            "record_id": change.record_id,
+                            "field": &change.field,
+                            "outcome": "overwrite",
+                            "resolver_key_id": key_id,
+                            "resolver_display_name": &display_name,
+                            "resolved_change_id": change.id,
+                            "resolved_seq": seq,
+                            "superseded_server_seq": server.seq,
+                            "superseded_server_revision": server.revision,
+                            "superseded_server_author_key_id": server.author_key_id,
+                        });
+                        db::record_audit_with_details(
+                            &mut tx,
+                            Some(key_id),
+                            "conflict.resolve",
+                            Some(project_id),
+                            &details,
+                        )
+                        .await?;
+                        PushResult::Accepted { id: change.id, seq }
+                    }
+                    // Lost an insert race with an identical retry: dedup.
+                    None => PushResult::Duplicate { id: change.id },
+                }
+            }
             PushPlan::Duplicate(id) => PushResult::Duplicate { id },
             PushPlan::Conflict {
                 id,
                 record_id,
                 field,
                 server,
-            } => PushResult::Conflict {
-                id,
-                record_id,
-                field,
-                server_seq: server.seq,
-                server_revision: server.revision,
-                server_author_key_id: server.author_key_id,
-            },
+            } => {
+                // M5 audit (OQ-11): log the detection so the audit log
+                // lists every conflict, not only resolved ones.
+                let details = serde_json::json!({
+                    "project_id": project_id,
+                    "record_id": record_id,
+                    "field": &field,
+                    "rejected_change_id": id,
+                    "server_seq": server.seq,
+                    "server_revision": server.revision,
+                    "server_author_key_id": server.author_key_id,
+                    "reporter_display_name": &display_name,
+                });
+                db::record_audit_with_details(
+                    &mut tx,
+                    Some(key_id),
+                    "conflict.detected",
+                    Some(project_id),
+                    &details,
+                )
+                .await?;
+                PushResult::Conflict {
+                    id,
+                    record_id,
+                    field,
+                    server_seq: server.seq,
+                    server_revision: server.revision,
+                    server_author_key_id: server.author_key_id,
+                }
+            }
             PushPlan::Invalid(id, message) => PushResult::Invalid { id, message },
         });
     }

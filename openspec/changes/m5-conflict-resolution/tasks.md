@@ -7,24 +7,24 @@ same slice — do not split the push-marker behavior from its test migration.
 
 ## Slice 1 — Resolution column + overwrite marker on push
 
-- [ ] Migration `20261227000107_m5_conflict_resolution.sql`: append-only
+- [x] Migration `20261227000107_m5_conflict_resolution.sql`: append-only
   `ALTER TABLE project_changes ADD COLUMN resolution TEXT` (design §1)
-- [ ] db crate: `NewProjectChange`/`ProjectChangeRow` gain `resolution: Option<String>`;
+- [x] db crate: `NewProjectChange`/`ProjectChangeRow` gain `resolution: Option<String>`;
   insert binds it; pull/snapshot queries select it; new `list_project_audit(conn,
   project_id, limit)` query (target = project OR details->>'project_id' = project)
-- [ ] Push path (routes.rs): `PushChange` gains optional `resolution` field
+- [x] Push path (routes.rs): `PushChange` gains optional `resolution` field
   (validated: only `"overwrite"` accepted, else per-change `invalid`); phase 1 plans
   marker+conflict as Accept-resolution; phase 2 inserts with the column set
-- [ ] Audit logging: `conflict.detected` on every conflict rejection;
+- [x] Audit logging: `conflict.detected` on every conflict rejection;
   `conflict.resolve` (outcome `overwrite`) when a marked change overrides a conflict —
   both with target = project_id and the design §4 details shape
-- [ ] Pull/snapshot responses expose the `resolution` field on change records
-- [ ] api tests: marker stores a previously-conflicting change + sets the column;
+- [x] Pull/snapshot responses expose the `resolution` field on change records
+- [x] api tests: marker stores a previously-conflicting change + sets the column;
   marker without conflict stores normally (no resolution audit); detection audit
   entries on rejection; overwrite audit entry with superseded server info; marker
   visible in pull/snapshot; second client pulls the resolution (propagation); db tests
   for the column + project audit query
-- [ ] `cargo clean -p lumenark-hub-db` after adding the migration; all five checks green
+- [x] `cargo clean -p lumenark-hub-db` after adding the migration; all five checks green
 
 ## Slice 2 — Outcome-report endpoint + project audit view
 
