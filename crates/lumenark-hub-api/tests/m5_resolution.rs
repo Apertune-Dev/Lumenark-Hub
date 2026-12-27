@@ -427,3 +427,102 @@ async fn project_audit_view_lists_conflicts_for_members(pool: PgPool) {
     assert!(!actions.contains(&"conflict.detected"), "{actions:?}");
     assert!(!actions.contains(&"conflict.resolve"), "{actions:?}");
 }
+
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn m5_resolution_journey(pool: PgPool) {
+    // One end-to-end resolution story: conflict → user chooses overwrite
+    // → marked re-push → winning version propagates with its marker →
+    // the project audit view tells the story; a deferred change
+    // re-presents as a conflict on the next push (stateless,
+    // OQ-11/OQ-13).
+    let (owner, guest, project) = setup(&pool).await;
+    let foreign = foreign_client(&owner, &pool).await;
+    let record = Uuid::new_v4();
+
+    // Owner and guest both edit the same field offline.
+    let c1 = change_json(Uuid::new_v4(), record, Some("caption"), 1, None);
+    let pushed = push(&owner, project, 0, &[c1]).await;
+    let seq1 = pushed["cursor"].as_i64().unwrap();
+    let c2_id = Uuid::new_v4();
+    let c2 = change_json(c2_id, record, Some("caption"), 2, None);
+    let pushed = push(&guest, project, 0, std::slice::from_ref(&c2)).await;
+    assert_eq!(pushed["results"][0]["status"].as_str().unwrap(), "conflict");
+
+    // The guest defers first ("stay out of sync"): reported for audit,
+    // and the deferred change still conflicts when re-pushed without a
+    // marker (re-presentation via stateless recomputation).
+    let body = serde_json::json!({
+        "record_id": record,
+        "field": "caption",
+        "outcome": "stay_out_of_sync"
+    });
+    let response = guest
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project}/resolutions"),
+            &body.to_string(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    let pushed = push(&guest, project, 0, std::slice::from_ref(&c2)).await;
+    assert_eq!(pushed["results"][0]["status"].as_str().unwrap(), "conflict");
+
+    // The guest then chooses "overwrite server": marked re-push stores
+    // the winning version as a resolution change record.
+    let c2_marked = change_json(c2_id, record, Some("caption"), 2, Some("overwrite"));
+    let pushed = push(&guest, project, 0, std::slice::from_ref(&c2_marked)).await;
+    assert_eq!(pushed["results"][0]["status"].as_str().unwrap(), "accepted");
+
+    // The owner (and any future client) pulls the winning version with
+    // its resolution marker.
+    let pulled = pull(&owner, project, seq1).await;
+    let changes = pulled["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 1);
+    assert_eq!(changes[0]["resolution"].as_str().unwrap(), "overwrite");
+    assert_eq!(changes[0]["author_display_name"].as_str().unwrap(), "Bo");
+
+    // A third client's baseline snapshot includes the resolution marker.
+    let code = create_invite_code(&owner, project).await;
+    assert_eq!(
+        redeem_invite(&foreign, &code).await.status(),
+        StatusCode::OK
+    );
+    let response = foreign
+        .authed("GET", &format!("/api/v1/projects/{project}/snapshot"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let snapshot = body_json(response).await;
+    let changes = snapshot["changes"].as_array().unwrap();
+    assert_eq!(changes.len(), 2);
+    assert_eq!(changes[1]["resolution"].as_str().unwrap(), "overwrite");
+
+    // The project audit view tells the whole story, newest first:
+    // resolve (overwrite) → detect (deferred re-push) → resolve
+    // (stay_out_of_sync) → detect (original conflict).
+    let response = owner
+        .authed("GET", &format!("/api/v1/projects/{project}/audit"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let rows = body_json(response).await;
+    let conflict_actions: Vec<(&str, &str)> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .filter(|r| r["action"].as_str().unwrap().starts_with("conflict."))
+        .map(|r| {
+            (
+                r["action"].as_str().unwrap(),
+                r["details"]["outcome"].as_str().unwrap_or(""),
+            )
+        })
+        .collect();
+    assert_eq!(
+        conflict_actions,
+        vec![
+            ("conflict.resolve", "overwrite"),
+            ("conflict.detected", ""),
+            ("conflict.resolve", "stay_out_of_sync"),
+            ("conflict.detected", ""),
+        ]
+    );
+}

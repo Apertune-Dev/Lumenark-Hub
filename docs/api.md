@@ -277,3 +277,49 @@ bounding Hub disk usage. Client-side cache-TTL enforcement (OQ-8b) is
 Lumenark-app scope; project entries stay re-fetchable after TTL expiry
 (OQ-8d) — a new request for the same `record_id` is always accepted from a
 member.
+
+## M5 conflict resolution
+
+M4 detects conflicts; M5 adds the Hub-side contract for the user-confirmed
+resolution outcomes (the dialog itself is Lumenark-app scope). Decisions
+OQ-9…OQ-13 (2026-12-27) are recorded in `requirements.md` §7.
+
+**Overwrite server (OQ-9).** The client re-pushes the conflicting change with
+an extra field `"resolution": "overwrite"` on the change object. When the
+change would conflict, the Hub stores it anyway as a **resolution change
+record** (the `resolution` column is set to `'overwrite'`), audit-logs
+`conflict.resolve`, and it propagates to all clients on their next pull —
+pull/snapshot change records carry the `resolution` field (`null` for ordinary
+changes). "Resolve all" is one batch push with the marker on each conflicting
+change. A marker on a change that would *not* conflict stores normally (no
+marker stored, no resolution audit). Any other `resolution` value is rejected
+per-change as `invalid`. Retries of a resolution push dedup as usual.
+
+**Load from server / stay out of sync (OQ-10, OQ-13).** These outcomes store
+no changes, so the client reports them for the audit log:
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| `POST /api/v1/projects/{id}/resolutions` | member | `{record_id, field?, outcome, base_cursor?}` with `outcome` ∈ `load_from_server` \| `stay_out_of_sync` → 204. Writes only a `conflict.resolve` audit entry — no change record, nothing propagates. `"overwrite"` is rejected here (400) — it goes through the push marker. `field` ≤ 200 chars; `base_cursor` ≥ 0 when present and is copied into the audit details |
+| `GET /api/v1/projects/{id}/audit` | member | Project-scoped audit view: the project's entries (lifecycle actions plus conflict detections and resolutions), newest first, limit 100, same row shape as the global `GET /api/v1/audit` (which also includes the additive `details` field) |
+
+**Audit model (OQ-11).** Conflict state stays stateless — conflicts are
+recomputed from the change log on each push, so a deferred ("stay out of
+sync") change re-presents as a conflict on the client's next push attempt
+with no Hub-side flag. Two audit actions, both targeting the project id with
+structured `details`:
+
+- `conflict.detected` — every conflicting push rejection (details:
+  `project_id`, `record_id`, `field`, `rejected_change_id`, `server_seq`,
+  `server_revision`, `server_author_key_id`, `reporter_display_name`)
+- `conflict.resolve` — every resolution (details: `project_id`, `record_id`,
+  `field`, `outcome` ∈ `overwrite` \| `load_from_server` \| `stay_out_of_sync`,
+  `resolver_key_id`, `resolver_display_name`; overwrites additionally carry
+  `resolved_change_id`, `resolved_seq`, and the superseded server
+  `superseded_server_seq` / `superseded_server_revision` /
+  `superseded_server_author_key_id`; reports may carry `base_cursor`)
+
+The project audit view therefore lists each conflict and its chosen outcome,
+as the sync spec's audit scenario requires. The report endpoint does not
+validate that a reported outcome matches a real detected conflict (audit is
+attribution, not enforcement — approved open point 3).
