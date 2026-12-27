@@ -1313,39 +1313,83 @@ pub async fn soft_delete_project(
 }
 
 /// A collaborator of a project, joined with key label and display name for
-/// attribution display (M4 design §2).
+/// attribution display (M4 design §2), plus the membership role
+/// (desktop-client-support slice 3, H3).
 #[derive(Debug, FromRow)]
 pub struct CollaboratorRow {
     pub key_id: Uuid,
     pub user_id: Uuid,
     pub key_label: String,
     pub display_name: String,
+    pub role: String,
     pub added_at: DateTime<Utc>,
 }
 
 /// Add a collaborator (membership rows are per device key; access is
-/// checked per user — desktop-client-support slice 2, H1). Re-adding a key
-/// whose membership ended revives the row (re-invite); adding an already
-/// active key is a no-op and returns false.
+/// checked per user — desktop-client-support slice 2, H1) with the given
+/// role (slice 3, H3). Re-adding a key whose membership ended revives the
+/// row with the new role (re-invite); adding an already active key is a
+/// no-op and returns false.
 pub async fn add_collaborator(
     conn: &mut PgConnection,
     project_id: Uuid,
     key_id: Uuid,
     user_id: Uuid,
+    role: &str,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
-        "INSERT INTO project_collaborators (project_id, key_id, user_id)
-         VALUES ($1, $2, $3)
+        "INSERT INTO project_collaborators (project_id, key_id, user_id, role)
+         VALUES ($1, $2, $3, $4)
          ON CONFLICT (project_id, key_id) DO UPDATE
-             SET ended_at = NULL, added_at = now()
+             SET ended_at = NULL, added_at = now(), role = EXCLUDED.role
              WHERE project_collaborators.ended_at IS NOT NULL",
     )
     .bind(project_id)
     .bind(key_id)
     .bind(user_id)
+    .bind(role)
     .execute(conn)
     .await?;
     Ok(result.rows_affected() > 0)
+}
+
+/// Change a member's role for the whole user: every active row of the user
+/// in the project gets the new role (desktop-client-support slice 3, H3).
+/// Returns the number of rows updated.
+pub async fn set_collaborator_role(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    user_id: Uuid,
+    role: &str,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE project_collaborators SET role = $3
+         WHERE project_id = $1 AND user_id = $2 AND ended_at IS NULL",
+    )
+    .bind(project_id)
+    .bind(user_id)
+    .bind(role)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected())
+}
+
+/// The active membership role of a user in a project (slice 3, H3), or
+/// None when the user holds no active membership row (owners included).
+pub async fn member_role(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    user_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>(
+        "SELECT role FROM project_collaborators
+         WHERE project_id = $1 AND user_id = $2 AND ended_at IS NULL
+         ORDER BY added_at LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(user_id)
+    .fetch_optional(conn)
+    .await
 }
 
 /// End a collaborator's membership, effective immediately
@@ -1387,14 +1431,14 @@ pub async fn remove_all_collaborators(
     Ok(result.rows_affected())
 }
 
-/// List a project's active collaborators with key label and display name
-/// (ended memberships are excluded).
+/// List a project's active collaborators with key label, display name, and
+/// role (ended memberships are excluded).
 pub async fn list_collaborators(
     conn: &mut PgConnection,
     project_id: Uuid,
 ) -> Result<Vec<CollaboratorRow>, sqlx::Error> {
     sqlx::query_as::<_, CollaboratorRow>(
-        "SELECT c.key_id, c.user_id, k.label AS key_label, u.display_name, c.added_at
+        "SELECT c.key_id, c.user_id, k.label AS key_label, u.display_name, c.role, c.added_at
          FROM project_collaborators c
          JOIN device_keys k ON k.id = c.key_id
          JOIN users u ON u.id = c.user_id
@@ -1485,6 +1529,7 @@ pub struct ProjectInviteCodeRow {
     pub project_id: Uuid,
     pub code_hash: Vec<u8>,
     pub created_by_key_id: Uuid,
+    pub role: String,
     pub created_at: DateTime<Utc>,
     pub expires_at: DateTime<Utc>,
     pub redeemed_by_key_id: Option<Uuid>,
@@ -1492,20 +1537,24 @@ pub struct ProjectInviteCodeRow {
 }
 
 /// Store a project invite code hash; returns the row id (M4 design §2).
+/// `role` is the membership role the code grants (slice 3, H3).
 pub async fn insert_project_invite_code(
     conn: &mut PgConnection,
     project_id: Uuid,
     code_hash: &[u8],
     created_by_key_id: Uuid,
+    role: &str,
     expires_at: DateTime<Utc>,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO project_invite_codes (project_id, code_hash, created_by_key_id, expires_at)
-         VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO project_invite_codes
+             (project_id, code_hash, created_by_key_id, role, expires_at)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(project_id)
     .bind(code_hash)
     .bind(created_by_key_id)
+    .bind(role)
     .bind(expires_at)
     .fetch_one(conn)
     .await
@@ -1517,7 +1566,7 @@ pub async fn find_project_invite_code(
     code_hash: &[u8],
 ) -> Result<Option<ProjectInviteCodeRow>, sqlx::Error> {
     sqlx::query_as::<_, ProjectInviteCodeRow>(
-        "SELECT id, project_id, code_hash, created_by_key_id, created_at, expires_at,
+        "SELECT id, project_id, code_hash, created_by_key_id, role, created_at, expires_at,
                 redeemed_by_key_id, attempts
          FROM project_invite_codes WHERE code_hash = $1",
     )

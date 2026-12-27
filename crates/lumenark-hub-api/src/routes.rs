@@ -308,7 +308,7 @@ pub fn router(state: AppState) -> Router {
         )
         .route(
             "/projects/{id}/collaborators/{key_id}",
-            delete(remove_project_collaborator),
+            delete(remove_project_collaborator).patch(update_collaborator_role),
         )
         // Desktop-client-support slice 2 (H1): members leave a project
         // themselves; the owner gets 400.
@@ -973,6 +973,10 @@ pub struct ProjectResponse {
     original_sync_enabled: bool,
     file_cache_ttl_seconds: i32,
     created_at: DateTime<Utc>,
+    /// The caller's effective role (desktop-client-support slice 3, H3):
+    /// "owner" for the owning user, otherwise their membership role
+    /// ("view", "comment+rate", or "edit").
+    role: String,
 }
 
 #[derive(Serialize)]
@@ -981,6 +985,8 @@ pub struct CollaboratorResponse {
     user_id: Uuid,
     key_label: String,
     display_name: String,
+    /// The member's role (desktop-client-support slice 3, H3).
+    role: String,
     added_at: DateTime<Utc>,
 }
 
@@ -1001,6 +1007,18 @@ pub struct ProjectPatchRequest {
 #[derive(Deserialize)]
 pub struct InviteRedeemRequest {
     code: String,
+}
+
+/// Optional invite-code creation body (desktop-client-support slice 3, H3).
+#[derive(Deserialize)]
+pub struct InviteCodeCreateRequest {
+    role: Option<String>,
+}
+
+/// Role-change request for PATCH collaborators/{key_id} (slice 3, H3).
+#[derive(Deserialize)]
+pub struct CollaboratorRoleRequest {
+    role: String,
 }
 
 #[derive(Serialize)]
@@ -1036,7 +1054,7 @@ pub struct DisplayNameResponse {
     display_name: String,
 }
 
-fn project_response(row: &db::ProjectRow) -> ProjectResponse {
+fn project_response(row: &db::ProjectRow, role: &str) -> ProjectResponse {
     ProjectResponse {
         id: row.id,
         owner_user_id: row.owner_user_id,
@@ -1044,7 +1062,24 @@ fn project_response(row: &db::ProjectRow) -> ProjectResponse {
         original_sync_enabled: row.original_sync_enabled,
         file_cache_ttl_seconds: row.file_cache_ttl_seconds,
         created_at: row.created_at,
+        role: role.to_string(),
     }
+}
+
+/// The caller's effective role string for project responses
+/// (desktop-client-support slice 3, H3): "owner" for the owning user,
+/// otherwise their active membership role.
+async fn caller_role_string(
+    conn: &mut PgConnection,
+    project: &db::ProjectRow,
+    user_id: Uuid,
+) -> Result<String, ApiError> {
+    if project.owner_user_id == user_id {
+        return Ok("owner".to_string());
+    }
+    db::member_role(conn, project.id, user_id)
+        .await?
+        .ok_or_else(|| ApiError::internal("membership role missing"))
 }
 
 fn collaborator_response(row: &db::CollaboratorRow) -> CollaboratorResponse {
@@ -1053,6 +1088,7 @@ fn collaborator_response(row: &db::CollaboratorRow) -> CollaboratorResponse {
         user_id: row.user_id,
         key_label: row.key_label.clone(),
         display_name: row.display_name.clone(),
+        role: row.role.clone(),
         added_at: row.added_at,
     }
 }
@@ -1129,11 +1165,12 @@ async fn create_project(
     let row = db::find_project(&mut conn, id)
         .await?
         .ok_or_else(|| ApiError::internal("project vanished after insert"))?;
-    Ok((StatusCode::CREATED, Json(project_response(&row))))
+    Ok((StatusCode::CREATED, Json(project_response(&row, "owner"))))
 }
 
 /// List the authenticated user's projects: owned plus collaborated on
 /// (via any of the user's device keys); deleted projects are excluded.
+/// Each entry carries the caller's effective role (H3).
 async fn list_projects(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
@@ -1141,7 +1178,12 @@ async fn list_projects(
     let mut conn = state.pool.acquire().await?;
     let key = authed_key(&mut conn, key_id).await?;
     let rows = db::list_projects_for_user(&mut conn, key.user_id).await?;
-    Ok(Json(rows.iter().map(project_response).collect()))
+    let mut projects = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let role = caller_role_string(&mut conn, row, key.user_id).await?;
+        projects.push(project_response(row, &role));
+    }
+    Ok(Json(projects))
 }
 
 /// Project details for members: settings plus the collaborator list.
@@ -1151,10 +1193,12 @@ async fn get_project(
     Path(project_id): Path<Uuid>,
 ) -> Result<Json<ProjectDetailResponse>, ApiError> {
     let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
     let project = member_project(&mut conn, key_id, project_id).await?;
+    let role = caller_role_string(&mut conn, &project, key.user_id).await?;
     let collaborators = db::list_collaborators(&mut conn, project_id).await?;
     Ok(Json(ProjectDetailResponse {
-        project: project_response(&project),
+        project: project_response(&project, &role),
         collaborators: collaborators.iter().map(collaborator_response).collect(),
     }))
 }
@@ -1192,7 +1236,7 @@ async fn patch_project(
     let row = db::find_project(&mut conn, project_id)
         .await?
         .ok_or_else(|| ApiError::internal("project vanished after update"))?;
-    Ok(Json(project_response(&row)))
+    Ok(Json(project_response(&row, "owner")))
 }
 
 /// Delete a project (owner-only): soft-delete, write a project-level
@@ -1241,14 +1285,31 @@ async fn delete_project(
 
 /// Create a single-use, 15-minute invite code for a project; owner-only
 /// (M4 design §2). The code is shown once; only its SHA-256 hash is stored.
+/// Optional JSON body `{"role": "view" | "comment+rate" | "edit"}` sets the
+/// role the code grants (desktop-client-support slice 3, H3); no body (or no
+/// JSON content type) grants "edit" (the pre-role behavior). The body is
+/// read through axum's `Json` extractor like every other endpoint.
 async fn create_project_invite_code(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
     Path(project_id): Path<Uuid>,
+    req: Option<Json<InviteCodeCreateRequest>>,
 ) -> Result<Json<CodeResponse>, ApiError> {
+    let requested = req.and_then(|Json(r)| r.role);
+    let role = match requested.as_deref() {
+        None => "edit",
+        Some(r) => {
+            if MemberRole::parse(r).is_none() {
+                return Err(ApiError::bad_request(
+                    "role must be view, comment+rate, or edit",
+                ));
+            }
+            r
+        }
+    };
     let mut conn = state.pool.acquire().await?;
     owned_project(&mut conn, key_id, project_id).await?;
-    let code = identity::create_project_invite_code(&mut conn, key_id, project_id).await?;
+    let code = identity::create_project_invite_code(&mut conn, key_id, project_id, role).await?;
     Ok(Json(CodeResponse {
         code,
         expires_in_seconds: 15 * 60,
@@ -1336,6 +1397,39 @@ async fn remove_project_collaborator(
         &mut conn,
         Some(key_id),
         "project_collaborator_removed",
+        Some(target_key_id),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Change a member's role, owner-only, for the whole user — every active
+/// row of the target key's user gets the new role (desktop-client-support
+/// slice 3, H3). The owner's role cannot be changed (the owner always has
+/// all rights). Audit: `project_collaborator_role_changed`.
+async fn update_collaborator_role(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path((project_id, target_key_id)): Path<(Uuid, Uuid)>,
+    Json(req): Json<CollaboratorRoleRequest>,
+) -> Result<StatusCode, ApiError> {
+    let role = MemberRole::parse(&req.role)
+        .ok_or_else(|| ApiError::bad_request("role must be view, comment+rate, or edit"))?;
+    let mut conn = state.pool.acquire().await?;
+    let project = owned_project(&mut conn, key_id, project_id).await?;
+    let target = db::find_device_key(&mut conn, target_key_id)
+        .await?
+        .ok_or_else(|| not_found("collaborator"))?;
+    if target.user_id == project.owner_user_id {
+        return Err(ApiError::bad_request("the owner's role cannot be changed"));
+    }
+    if db::set_collaborator_role(&mut conn, project_id, target.user_id, role.as_str()).await? == 0 {
+        return Err(not_found("collaborator"));
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "project_collaborator_role_changed",
         Some(target_key_id),
     )
     .await?;
@@ -1465,6 +1559,48 @@ pub struct PushChange {
     resolution: Option<String>,
 }
 
+/// Project member role (desktop-client-support slice 3, H3), ordered by
+/// capability: view < comment+rate < edit. The project owner always has
+/// all rights and is not represented by this enum.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+enum MemberRole {
+    View,
+    CommentRate,
+    Edit,
+}
+
+impl MemberRole {
+    fn parse(s: &str) -> Option<Self> {
+        match s {
+            "view" => Some(Self::View),
+            "comment+rate" => Some(Self::CommentRate),
+            "edit" => Some(Self::Edit),
+            _ => None,
+        }
+    }
+
+    fn as_str(self) -> &'static str {
+        match self {
+            Self::View => "view",
+            Self::CommentRate => "comment+rate",
+            Self::Edit => "edit",
+        }
+    }
+
+    /// Minimum role required to push a record type (H3 capability map).
+    /// `comment`, `rating`, `color_tag` need comment+rate; `photo`
+    /// (including deletion tombstones), `keyword`, `metadata_field`,
+    /// `edit_graph`, `project` need edit. Unknown types are rejected by
+    /// validation before this is consulted.
+    fn required_for(record_type: &str) -> Option<Self> {
+        match record_type {
+            "comment" | "rating" | "color_tag" => Some(Self::CommentRate),
+            "photo" | "keyword" | "metadata_field" | "edit_graph" | "project" => Some(Self::Edit),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Serialize)]
 #[serde(tag = "status", rename_all = "snake_case")]
 pub enum PushResult {
@@ -1486,6 +1622,11 @@ pub enum PushResult {
     Invalid {
         id: Uuid,
         message: String,
+    },
+    /// H3: the pusher's role does not allow this record type; the change
+    /// is not stored and the rest of the batch still processes.
+    Forbidden {
+        id: Uuid,
     },
 }
 
@@ -1618,6 +1759,8 @@ enum PushPlan {
         server: db::ProjectChangeRow,
     },
     Invalid(Uuid, String),
+    /// H3: the pusher's role does not allow this record type.
+    Forbidden(Uuid),
 }
 
 /// Build the db-layer change record for a pushed change.
@@ -1656,9 +1799,18 @@ async fn plan_push_change(
     author_key_id: Uuid,
     author_display_name: &str,
     c: &PushChange,
+    caller_role: Option<MemberRole>,
 ) -> Result<PushPlan, ApiError> {
     if let Err(message) = validate_push_change(c) {
         return Ok(PushPlan::Invalid(c.id, message));
+    }
+    // H3: the role is checked at push time, so offline changes made
+    // before a downgrade are refused; other changes in the batch still
+    // process. None = project owner (all rights).
+    if let (Some(role), Some(required)) = (caller_role, MemberRole::required_for(&c.record_type)) {
+        if role < required {
+            return Ok(PushPlan::Forbidden(c.id));
+        }
     }
     // Idempotent push: a change id that already exists is a retry.
     if db::find_project_change_by_id(conn, c.id).await?.is_some() {
@@ -1731,8 +1883,20 @@ async fn push_changes(
     }
     let mut conn = state.pool.acquire().await?;
     // Authorization before any per-change work (404, no existence leak).
-    member_project(&mut conn, key_id, project_id).await?;
+    let project = member_project(&mut conn, key_id, project_id).await?;
     let key = authed_key(&mut conn, key_id).await?;
+    // H3: the caller's role is read at push time; the owner has all rights.
+    let caller_role = if project.owner_user_id == key.user_id {
+        None
+    } else {
+        let role = db::member_role(&mut conn, project_id, key.user_id)
+            .await?
+            .ok_or_else(|| ApiError::internal("membership role missing"))?;
+        Some(
+            MemberRole::parse(&role)
+                .ok_or_else(|| ApiError::internal("unknown membership role"))?,
+        )
+    };
     let display_name = db::find_user_display_name(&mut conn, key.user_id)
         .await?
         .unwrap_or_default();
@@ -1747,6 +1911,7 @@ async fn push_changes(
                 key_id,
                 &display_name,
                 c,
+                caller_role,
             )
             .await?,
         );
@@ -1832,6 +1997,7 @@ async fn push_changes(
                 }
             }
             PushPlan::Invalid(id, message) => PushResult::Invalid { id, message },
+            PushPlan::Forbidden(id) => PushResult::Forbidden { id },
         });
     }
     tx.commit().await?;
@@ -2003,7 +2169,8 @@ async fn get_file_request(
 /// Fulfill a pending file request: any project member holding the file
 /// uploads the bytes; the Hub stores the relay copy and marks the request
 /// ready (M4 design §4). Size-capped by `max_file_relay_bytes` (413).
-/// Audit: `file_request_fulfilled`.
+/// Uploading requires the **edit** role (desktop-client-support slice 3,
+/// H3); the owner has all rights. Audit: `file_request_fulfilled`.
 async fn upload_file_request_file(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
@@ -2014,9 +2181,22 @@ async fn upload_file_request_file(
     let request = db::find_file_request(&mut conn, request_id)
         .await?
         .ok_or_else(|| not_found("file request"))?;
-    // Authorization before validation (404, no existence leak); any member
-    // may fulfill.
-    member_project(&mut conn, key_id, request.project_id).await?;
+    // Authorization before validation (404, no existence leak).
+    let project = member_project(&mut conn, key_id, request.project_id).await?;
+    // H3: fulfilling a request (uploading bytes) requires the edit role.
+    let key = authed_key(&mut conn, key_id).await?;
+    if project.owner_user_id != key.user_id {
+        let role = db::member_role(&mut conn, request.project_id, key.user_id)
+            .await?
+            .ok_or_else(|| ApiError::internal("membership role missing"))?;
+        if MemberRole::parse(&role) != Some(MemberRole::Edit) {
+            return Err(ApiError::new(
+                StatusCode::FORBIDDEN,
+                "forbidden",
+                "uploading files requires the edit role",
+            ));
+        }
+    }
     if request.status != "pending" {
         return Err(ApiError::new(
             StatusCode::CONFLICT,

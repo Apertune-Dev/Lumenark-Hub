@@ -245,12 +245,30 @@ keys get `403 forbidden`. Non-owner users may still use `/pairing-codes` and
 | `GET /api/v1/projects/{id}` | member | Project settings + collaborator list (key id, label, display name, added_at) |
 | `PATCH /api/v1/projects/{id}` | owner | Update name/settings (unset fields keep values; at least one required) |
 | `DELETE /api/v1/projects/{id}` | owner | Soft-delete: writes a project-level **tombstone change record**, revokes all memberships, in one transaction → 204. No client files are touched |
-| `POST /api/v1/projects/{id}/invite-codes` | owner | Create a single-use, 15-minute invite code → `{"code","expires_in_seconds"}`; shown once, SHA-256 hashed at rest, attempt-limited (5) |
+| `POST /api/v1/projects/{id}/invite-codes` | owner | Create a single-use, 15-minute invite code → `{"code","expires_in_seconds"}`; shown once, SHA-256 hashed at rest, attempt-limited (5). Optional JSON body `{"role":"view"\|"comment+rate"\|"edit"}` (Content-Type: application/json) sets the role the code grants; no JSON body grants `edit` |
 | `POST /api/v1/projects/invitations/redeem` | any active key | `{"code"}` → `{"project_id"}`; the key's user becomes a collaborator. Invalid/expired/used/limit codes → `403 invalid_code`; owners and existing members cannot redeem (code not consumed). A former member re-redeeming revives their ended membership |
 | `GET /api/v1/projects/{id}/collaborators` | member | List active collaborators (ended memberships are excluded) |
 | `DELETE /api/v1/projects/{id}/collaborators/{key_id}` | owner | Remove a collaborator, effective immediately, **for the whole user** (all their keys) → 204; the owner's own keys cannot be removed; already-synced changes remain attributed. The membership row is kept with `ended_at` set (record, not delete) |
+| `PATCH /api/v1/projects/{id}/collaborators/{key_id}` | owner | Change a member's role `{"role":"view"\|"comment+rate"\|"edit"}` for the **whole user** → 204; the owner's role cannot be changed (`400`); non-owners get `404`. Audit: `project_collaborator_role_changed` |
 | `DELETE /api/v1/projects/{id}/membership` | member | Leave the project (whole user) → 204; the owner gets `400`; non-members get `404`. Audit: `project_member_left` |
 | `PATCH /api/v1/identity/display-name` | any active key | `{"display_name"}` (≤ 100 chars, empty clears) — snapshotted onto change records at write time for attribution (COLLAB-03) |
+
+**Member roles (desktop-client-support H3).** Every membership and invite
+code carries a role: `view`, `comment+rate`, or `edit` (existing rows
+`edit`). The project owner always has all rights. Project responses carry
+the caller's effective `role` (`"owner"` or the membership role), and the
+collaborator list carries each member's `role`.
+
+| Capability | `view` | `comment+rate` | `edit` |
+|---|---|---|---|
+| Pull, snapshot, events, request + download files | yes | yes | yes |
+| Push `comment`, `rating`, `color_tag` | no | yes | yes |
+| Push `photo` (incl. deletion), `keyword`, `metadata_field`, `edit_graph`, `project` | no | no | yes |
+| Upload requested files (fulfill a file request) | no | no | yes |
+
+The role is checked **at push time**, so offline changes made before a
+downgrade are refused; a disallowed change gets the per-change result
+`{"status":"forbidden","id":…}` and the rest of the batch still processes.
 
 ### Change log & sync
 
@@ -264,7 +282,7 @@ JSON, and a `tombstone` flag. Every record carries `author_key_id` and an
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| `POST /api/v1/projects/{id}/changes` | member | Push a batch `{"base_cursor","changes":[...]}` (1–500) → `{"results":[...],"cursor"}`. Body over `HUB_MAX_PUSH_BYTES` (default 32 MiB) → `413 too_large` with the limit in the message. Per-change results in request order: `accepted` (with `seq`), `duplicate` (retry of an existing change id), `conflict` (server changed the same record+field since `base_cursor` — **not stored**; resolution flows arrive with M5), `invalid` (validation message) |
+| `POST /api/v1/projects/{id}/changes` | member | Push a batch `{"base_cursor","changes":[...]}` (1–500) → `{"results":[...],"cursor"}`. Body over `HUB_MAX_PUSH_BYTES` (default 32 MiB) → `413 too_large` with the limit in the message. Per-change results in request order: `accepted` (with `seq`), `duplicate` (retry of an existing change id), `conflict` (server changed the same record+field since `base_cursor` — **not stored**; resolution flows arrive with M5), `invalid` (validation message), `forbidden` (the pusher's role does not allow that record type — **not stored**, the rest of the batch still processes; H3) |
 | `GET /api/v1/projects/{id}/changes?since=<cursor>&limit=<n>` | member | Pull changes with `seq > since` in delivery order (limit default 500, max 1000) → `{"changes":[...],"cursor","pending_file_requests":[...]}`. Advance the cursor only after applying; interrupted syncs resume from the last consistent cursor |
 | `GET /api/v1/projects/{id}/snapshot` | member | Baseline sync: the complete change log + current cursor for a first sync; the client folds it into full project state |
 
@@ -290,7 +308,7 @@ holder comes online** (OQ-8c); authorization is **collaborators-only**
 |---|---|---|
 | `POST /api/v1/projects/{id}/file-requests` | member | `{"record_id","file_kind"}` (`original` default, or `rendition`) → 201 pending request |
 | `GET /api/v1/file-requests/{id}` | requester or owner | Status: `pending\|ready\|delivered\|cancelled` with timestamps |
-| `PUT /api/v1/file-requests/{id}/file` | member (holder) | Upload file bytes (raw body, `application/octet-stream`); stores the relay copy under `relay/` and marks ready → updated request. Empty → 400; over `HUB_MAX_FILE_RELAY_BYTES` (default 512 MiB) → `413 too_large`; not pending → `409 not_pending` |
+| `PUT /api/v1/file-requests/{id}/file` | member (holder), **edit role** | Upload file bytes (raw body, `application/octet-stream`); stores the relay copy under `relay/` and marks ready → updated request. Empty → 400; over `HUB_MAX_FILE_RELAY_BYTES` (default 512 MiB) → `413 too_large`; not pending → `409 not_pending`; role below `edit` → `403 forbidden` (H3) |
 | `GET /api/v1/file-requests/{id}/file` | requester key only | Download bytes when ready; `409 not_ready` while pending; `404` once delivered/cancelled. Marks delivered and **deletes the relay copy** after reading |
 | `DELETE /api/v1/file-requests/{id}` | requester or owner | Cancel (pending or ready) and purge the relay copy → 204 |
 
