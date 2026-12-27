@@ -1,14 +1,14 @@
 # Lumenark Hub
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-M1%20%26%20M2%20complete-lightgrey.svg)](docs/roadmap.md)
+[![Status](https://img.shields.io/badge/status-M1%20%26%20M2%20%26%20M3%20complete-lightgrey.svg)](docs/roadmap.md)
 
 **Self-hosted companion server for [Lumenark](https://github.com/Apertune-Dev/Lumenark)** —
 web galleries, permission-based share links, and offline-first collaboration sync between
 Lumenark applications.
 
-> **Status:** M1 (core server & identity) and M2 (web gallery) are implemented and
-> tested; M3–M6 are planned. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** M1 (core server & identity), M2 (web gallery), and M3 (sharing) are
+> implemented and tested; M4–M6 are planned. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Highlights
 

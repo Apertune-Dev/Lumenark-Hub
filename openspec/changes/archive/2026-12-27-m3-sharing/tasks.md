@@ -49,10 +49,11 @@ unittests) must be green before each PR.
 
 ## Verification and docs
 
-- [ ] End-to-end HTTP tests per design §9 (share PATCH enforcement, counts,
+- [x] End-to-end HTTP tests per design §9 (share PATCH enforcement, counts,
   session issuance, name-claim 403, guest edit/delete, moderation, photo
   removal, 303 redirects) + M3 journey test
-- [ ] Live smoke test against the real binary (cookie flow included)
-- [ ] `docs/api.md` extended; roadmap M3 row updated on completion
-- [ ] All five checks green; change archived to
-  `openspec/changes/archive/<date>-m3-sharing/` and roadmap M3 row set to Done
+- [x] Live smoke test against the real binary (cookie flow included)
+- [x] `docs/api.md` extended; roadmap M3 row updated on completion
+- [x] All five checks green; change archived to
+  `openspec/changes/archive/2026-12-27-m3-sharing/` and roadmap M3 row set to
+  Done

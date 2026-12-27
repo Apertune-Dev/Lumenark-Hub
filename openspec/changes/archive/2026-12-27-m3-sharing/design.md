@@ -223,3 +223,18 @@ design of record.
   `tests/moderation.rs`; `tests/common/mod.rs` gained a `foreign_client`
   helper (second user inserted via SQL, since enroll is first-owner-only)
   for foreign-ownership 404 assertions.
+- **Slice 5 (finale).** `tests/journey.rs` gained `m3_sharing_lifecycle_journey`:
+  the whole M3 narrative in one test — share creation, guest session issuance
+  on first contribution, name-claim 403, form-post 303, guest comment edit
+  (revision 2) and rating delete, tier lowering enforced on the next request,
+  moderation list + hide/unhide round-trip, expiration cutting access (410)
+  and the owner's extension reviving the same session, photo removal emptying
+  the grid, and the audit trail containing every M3 action. The live smoke
+  test against the real binary (fresh PostgreSQL, filesystem storage,
+  CLI-signed owner requests, guest cookie flow captured from Set-Cookie
+  headers) passed end to end: cookie flags (HttpOnly, SameSite=Lax), name
+  claiming, edit/delete ownership, tier enforcement, moderation hide/unhide,
+  photo-removal 404s with the rendition row preserved, and the complete audit
+  trail. The change is archived to
+  `openspec/changes/archive/2026-12-27-m3-sharing/`; the roadmap M3 row is set
+  to Done and the README status updated.
