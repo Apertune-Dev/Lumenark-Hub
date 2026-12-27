@@ -20,12 +20,12 @@ is approved and merged (ADR-002).
 
 ## Slice 2 — Event streams do not hold database connections (design §5–§6)
 
-- [ ] `run_event_stream` acquires/releases the pool connection around each
+- [x] `run_event_stream` acquires/releases the pool connection around each
       database touch (on-connect heads, each hint, each heartbeat refresh)
       instead of holding one for the stream lifetime
-- [ ] Tests: more open streams than `max_connections` still leave API requests
+- [x] Tests: more open streams than `max_connections` still leave API requests
       responsive (with a timeout) and hints still reach every open stream
-- [ ] Existing change-notification and event-audience suites keep passing; all
+- [x] Existing change-notification and event-audience suites keep passing; all
       five checks green
 
 ## Slice 3 — Finale
