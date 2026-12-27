@@ -348,6 +348,8 @@ pub struct PhotoRow {
     pub capture_time: Option<DateTime<Utc>>,
     pub metadata: serde_json::Value,
     pub created_at: DateTime<Utc>,
+    /// Soft-remove tombstone (M3): removed photos are no longer served.
+    pub removed_at: Option<DateTime<Utc>>,
 }
 
 /// A row of `renditions`.
@@ -434,7 +436,7 @@ pub async fn find_photo(
     photo_id: Uuid,
 ) -> Result<Option<PhotoRow>, sqlx::Error> {
     sqlx::query_as::<_, PhotoRow>(
-        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at
+        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at, removed_at
          FROM photos WHERE id = $1",
     )
     .bind(photo_id)
@@ -448,7 +450,7 @@ pub async fn list_photos(
     collection_id: Uuid,
 ) -> Result<Vec<PhotoRow>, sqlx::Error> {
     sqlx::query_as::<_, PhotoRow>(
-        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at
+        "SELECT id, collection_id, title, caption, capture_time, metadata, created_at, removed_at
          FROM photos WHERE collection_id = $1 ORDER BY created_at, id",
     )
     .bind(collection_id)
@@ -785,4 +787,306 @@ pub async fn upsert_color_tag(
     .bind(color)
     .fetch_one(conn)
     .await
+}
+
+// ---------------------------------------------------------------------------
+// M3 sharing management & contribution lifecycle (M3 design §2–§6).
+// ---------------------------------------------------------------------------
+
+/// A row of `guest_sessions` (M3 design §3).
+#[derive(Debug, Clone, FromRow)]
+pub struct GuestSessionRow {
+    pub id: Uuid,
+    pub share_id: Uuid,
+    pub author_name: String,
+    pub secret_hash: Vec<u8>,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+}
+
+/// Issue or rotate a guest session for (share, author_name); returns the
+/// session id. Re-issuing replaces the secret (M3 design §3).
+pub async fn create_guest_session(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    author_name: &str,
+    secret_hash: &[u8],
+    expires_at: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO guest_sessions (share_id, author_name, secret_hash, expires_at)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (share_id, author_name) DO UPDATE SET
+             secret_hash = EXCLUDED.secret_hash,
+             created_at = now(),
+             expires_at = EXCLUDED.expires_at
+         RETURNING id",
+    )
+    .bind(share_id)
+    .bind(author_name)
+    .bind(secret_hash)
+    .bind(expires_at)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find a guest session by share + secret hash (cookie verification).
+pub async fn find_guest_session_by_secret(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    secret_hash: &[u8],
+) -> Result<Option<GuestSessionRow>, sqlx::Error> {
+    sqlx::query_as::<_, GuestSessionRow>(
+        "SELECT id, share_id, author_name, secret_hash, created_at, expires_at
+         FROM guest_sessions WHERE share_id = $1 AND secret_hash = $2",
+    )
+    .bind(share_id)
+    .bind(secret_hash)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Find a guest session by share + author name (name-claim check).
+pub async fn find_guest_session_by_name(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    author_name: &str,
+) -> Result<Option<GuestSessionRow>, sqlx::Error> {
+    sqlx::query_as::<_, GuestSessionRow>(
+        "SELECT id, share_id, author_name, secret_hash, created_at, expires_at
+         FROM guest_sessions WHERE share_id = $1 AND author_name = $2",
+    )
+    .bind(share_id)
+    .bind(author_name)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Find one comment by id (guest edit/delete ownership checks).
+pub async fn find_comment(
+    conn: &mut PgConnection,
+    comment_id: Uuid,
+) -> Result<Option<CommentRow>, sqlx::Error> {
+    sqlx::query_as::<_, CommentRow>(
+        "SELECT id, share_id, photo_id, author_name, body, created_at, revision, tombstone
+         FROM comments WHERE id = $1",
+    )
+    .bind(comment_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Update a comment body, incrementing the revision; fails (false) when the
+/// comment is tombstoned (M3 design §4).
+pub async fn update_comment_body(
+    conn: &mut PgConnection,
+    comment_id: Uuid,
+    body: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE comments SET body = $2, revision = revision + 1
+         WHERE id = $1 AND NOT tombstone",
+    )
+    .bind(comment_id)
+    .bind(body)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Set or clear a comment tombstone (guest delete / owner moderation).
+pub async fn set_comment_tombstone(
+    conn: &mut PgConnection,
+    comment_id: Uuid,
+    tombstone: bool,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE comments SET tombstone = $2 WHERE id = $1")
+        .bind(comment_id)
+        .bind(tombstone)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// List all comments of a share including tombstoned ones (owner moderation).
+pub async fn list_moderation_comments(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+) -> Result<Vec<CommentRow>, sqlx::Error> {
+    sqlx::query_as::<_, CommentRow>(
+        "SELECT id, share_id, photo_id, author_name, body, created_at, revision, tombstone
+         FROM comments WHERE share_id = $1 ORDER BY created_at, id",
+    )
+    .bind(share_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// A rating row for moderation lists and lookups (M3 design §4).
+#[derive(Debug, Clone, FromRow)]
+pub struct RatingEntryRow {
+    pub id: Uuid,
+    pub share_id: Uuid,
+    pub photo_id: Uuid,
+    pub author_name: String,
+    pub value: i32,
+    pub revision: i32,
+    pub updated_at: DateTime<Utc>,
+    pub hidden: bool,
+}
+
+/// A color-tag row for moderation lists and lookups.
+#[derive(Debug, Clone, FromRow)]
+pub struct ColorTagEntryRow {
+    pub id: Uuid,
+    pub share_id: Uuid,
+    pub photo_id: Uuid,
+    pub author_name: String,
+    pub color: String,
+    pub revision: i32,
+    pub updated_at: DateTime<Utc>,
+    pub hidden: bool,
+}
+
+/// Find one rating by id.
+pub async fn find_rating(
+    conn: &mut PgConnection,
+    rating_id: Uuid,
+) -> Result<Option<RatingEntryRow>, sqlx::Error> {
+    sqlx::query_as::<_, RatingEntryRow>(
+        "SELECT id, share_id, photo_id, author_name, value, revision, updated_at, hidden
+         FROM ratings WHERE id = $1",
+    )
+    .bind(rating_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Find one color tag by id.
+pub async fn find_color_tag(
+    conn: &mut PgConnection,
+    color_tag_id: Uuid,
+) -> Result<Option<ColorTagEntryRow>, sqlx::Error> {
+    sqlx::query_as::<_, ColorTagEntryRow>(
+        "SELECT id, share_id, photo_id, author_name, color, revision, updated_at, hidden
+         FROM color_tags WHERE id = $1",
+    )
+    .bind(color_tag_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Set or clear a rating's hidden flag (owner moderation / guest delete).
+pub async fn set_rating_hidden(
+    conn: &mut PgConnection,
+    rating_id: Uuid,
+    hidden: bool,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE ratings SET hidden = $2 WHERE id = $1")
+        .bind(rating_id)
+        .bind(hidden)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Set or clear a color tag's hidden flag.
+pub async fn set_color_tag_hidden(
+    conn: &mut PgConnection,
+    color_tag_id: Uuid,
+    hidden: bool,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE color_tags SET hidden = $2 WHERE id = $1")
+        .bind(color_tag_id)
+        .bind(hidden)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// List all ratings of a share including hidden ones (owner moderation).
+pub async fn list_moderation_ratings(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+) -> Result<Vec<RatingEntryRow>, sqlx::Error> {
+    sqlx::query_as::<_, RatingEntryRow>(
+        "SELECT id, share_id, photo_id, author_name, value, revision, updated_at, hidden
+         FROM ratings WHERE share_id = $1 ORDER BY updated_at, id",
+    )
+    .bind(share_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// List all color tags of a share including hidden ones (owner moderation).
+pub async fn list_moderation_color_tags(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+) -> Result<Vec<ColorTagEntryRow>, sqlx::Error> {
+    sqlx::query_as::<_, ColorTagEntryRow>(
+        "SELECT id, share_id, photo_id, author_name, color, revision, updated_at, hidden
+         FROM color_tags WHERE share_id = $1 ORDER BY updated_at, id",
+    )
+    .bind(share_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Visible contribution counts of a share (hidden/tombstoned excluded).
+#[derive(Debug, Clone, Copy, FromRow)]
+pub struct ContributionCounts {
+    pub comments: i64,
+    pub ratings: i64,
+    pub color_tags: i64,
+}
+
+/// Count visible contributions of a share (M3 design §2).
+pub async fn count_share_contributions(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+) -> Result<ContributionCounts, sqlx::Error> {
+    sqlx::query_as::<_, ContributionCounts>(
+        "SELECT
+             (SELECT count(*) FROM comments
+              WHERE share_id = $1 AND NOT tombstone) AS comments,
+             (SELECT count(*) FROM ratings
+              WHERE share_id = $1 AND NOT hidden) AS ratings,
+             (SELECT count(*) FROM color_tags
+              WHERE share_id = $1 AND NOT hidden) AS color_tags",
+    )
+    .bind(share_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Update a share's tier and/or expiration; NULL fields keep their current
+/// value (M3 design §2). Returns true when the share exists.
+pub async fn update_share(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    tier: Option<&str>,
+    expires_at: Option<DateTime<Utc>>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE shares SET
+             tier = COALESCE($2, tier),
+             expires_at = COALESCE($3, expires_at)
+         WHERE id = $1",
+    )
+    .bind(share_id)
+    .bind(tier)
+    .bind(expires_at)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Soft-remove a photo (M3 design §5); returns true when a row changed.
+pub async fn remove_photo(conn: &mut PgConnection, photo_id: Uuid) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE photos SET removed_at = now() WHERE id = $1 AND removed_at IS NULL")
+            .bind(photo_id)
+            .execute(conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
 }

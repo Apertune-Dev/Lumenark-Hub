@@ -13,7 +13,7 @@ unittests) must be green before each PR.
 
 ## Data model
 
-- [ ] Append-only migration `20261227000104_m3_lifecycle.sql` (design §6:
+- [x] Append-only migration `20261227000104_m3_lifecycle.sql` (design §6:
   photos.removed_at, ratings/color_tags id + hidden, guest_sessions) + sqlx
   queries + integration tests against real PostgreSQL
 
