@@ -10,6 +10,30 @@ State lives in two places — the PostgreSQL database and the data directory
 
 ## Container quickstart
 
+### Published images (ghcr.io)
+
+Every version tag publishes a ready-built image through the gated release
+pipeline (release-automation change): **`ghcr.io/apertune-dev/lumenark-hub:<version>`**,
+where `<version>` is the tag without the leading `v` (for example `0.1.0`).
+Full releases also update `:latest`; pre-release tags (containing `rc`, `beta`,
+`alpha`, or `pre`) never do. The image is built from the repository
+`Containerfile` on the tagged commit after the project's checks pass, and
+carries the generated NOTICE at `/usr/share/doc/lumenark-hub/NOTICE`.
+
+```bash
+podman pull ghcr.io/apertune-dev/lumenark-hub:0.1.0
+# Run it exactly like the locally built image below (same entrypoint, /data
+# volume, environment-only configuration):
+podman run -d --name lumenark-hub \
+  -p 127.0.0.1:8080:8080 \
+  -v lumenark-hub-data:/data:Z \
+  -e HUB_DATABASE_URL=postgres://hub:hub@host.containers.internal:5432/lumenark_hub \
+  -e HUB_REQUIRE_TLS=0 \
+  ghcr.io/apertune-dev/lumenark-hub:0.1.0
+```
+
+### Building from source
+
 ```bash
 # Build the image (multi-stage: pinned rust:1-bookworm builder, pinned
 # fedora:42 runtime, non-root hub user, NOTICE bundled at
@@ -221,6 +245,9 @@ All configuration is environment-only; the container image sets
 
 ## Bare metal (.deb / .rpm packages)
 
+Pre-built packages for every version tag are attached to the
+[GitHub release](https://github.com/Apertune-Dev/Lumenark-Hub/releases)
+(release-automation change); building them yourself remains fully supported.
 Built by `scripts/build-packages.sh` (M6 slice 5, OQ-16) into `./out/`:
 `lumenark-hub_<version>_amd64.deb` (dpkg-deb) and
 `lumenark-hub-<version>-1.*.x86_64.rpm` (rpmbuild). Both lay out the same

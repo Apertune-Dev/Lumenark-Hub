@@ -30,8 +30,11 @@ Lumenark applications.
 - **Offline-first sync** — all changes are written to local storage first and synced when
   the network allows; when sync conflicts occur, the Lumenark user confirms per item or in
   bulk whether to overwrite the server, stay out of sync, or load the server version
-- **Self-hosted** — run as a podman container or install directly on your own hardware
-  with PostgreSQL
+- **Self-hosted** — pre-built container images on
+  [ghcr.io](https://github.com/Apertune-Dev/Lumenark-Hub/pkgs/container/lumenark-hub),
+  .deb/.rpm packages on the
+  [releases page](https://github.com/Apertune-Dev/Lumenark-Hub/releases), or build from
+  source on your own hardware with PostgreSQL
 
 ## Relationship to Lumenark
 
@@ -91,9 +94,11 @@ Workflow: **propose → apply → archive**. See [`openspec/project.md`](openspe
 - **Backend:** Rust (matching the Lumenark ecosystem), axum + PostgreSQL (sqlx)
 - **Frontend:** server-rendered Rust templates (maud, ADR-009) — the gallery works
   in any browser without JavaScript
-- **Deployment:** podman container (`Containerfile`, `compose.yaml`, Quadlet units)
-  or bare-metal .deb/.rpm packages with a hardened systemd unit — see
-  [docs/deployment.md](docs/deployment.md)
+- **Deployment:** pre-built container image (`ghcr.io/apertune-dev/lumenark-hub`,
+  published by the tag-triggered release pipeline) or build your own (`Containerfile`,
+  `compose.yaml`, Quadlet units); bare-metal .deb/.rpm packages from the
+  [releases page](https://github.com/Apertune-Dev/Lumenark-Hub/releases) with a hardened
+  systemd unit — see [docs/deployment.md](docs/deployment.md)
 
 ## License
 

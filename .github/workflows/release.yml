@@ -1,9 +1,10 @@
 name: Release
 
-# Automated release publishing (release-automation change, design §1–§2, §4–§6).
+# Automated release publishing (release-automation change, design §1–§6).
 # A version tag triggers: gate (the project's five checks on the tagged commit)
-# → publish (packages via scripts/build-packages.sh, then the GitHub release).
-# Container image publishing to ghcr.io arrives in slice 2 of the change.
+# → publish (packages via scripts/build-packages.sh, then the GitHub release)
+# and image (container built from the repo Containerfile, pushed to ghcr.io
+# with the version tag; `latest` only for full releases — design §3, §5).
 # Nothing is published unless the gate passes. Actions are pinned by full
 # commit SHA (design §4); the comments name the moving ref they track.
 
@@ -90,3 +91,47 @@ jobs:
             --generate-notes \
             --verify-tag \
             "${args[@]}"
+
+  image:
+    name: Build and push the container image to ghcr.io
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      packages: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # Plain docker (preinstalled on ubuntu runners) — no extra third-party
+      # action to pin (design §3–§4). Login uses the automatic GITHUB_TOKEN,
+      # scoped to this job by the permissions block above.
+      - name: Log in to ghcr.io
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: echo "$GH_TOKEN" | docker login ghcr.io --username "${{ github.actor }}" --password-stdin
+      - name: Build and push the image (repo Containerfile, amd64)
+        # Known GHCR behavior (observed 2026-12-27, dry run v0.0.0-rc.1): the
+        # first push of a brand-new package can fail with "denied" while GHCR
+        # provisions the package — the blobs upload fine and only the manifest
+        # push is refused. Re-running the job once succeeds; later version
+        # tags push first-try because the package then exists and is linked
+        # to this repository.
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          VERSION="${TAG#v}"
+          IMAGE="ghcr.io/apertune-dev/lumenark-hub"
+          # The version tag (leading `v` stripped) always (design §3).
+          docker build --pull -t "$IMAGE:$VERSION" -f Containerfile .
+          docker push "$IMAGE:$VERSION"
+          # `latest` only for full releases (design §5): a pre-release
+          # identifier in the tag skips it — same detection as the publish job.
+          case "$TAG" in
+            *rc*|*beta*|*alpha*|*pre*)
+              echo "pre-release tag: skipping the latest image tag"
+              ;;
+            *)
+              docker tag "$IMAGE:$VERSION" "$IMAGE:latest"
+              docker push "$IMAGE:latest"
+              ;;
+          esac
