@@ -47,13 +47,49 @@ async fn run() -> Result<(), StartupError> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(100);
+    let max_file_relay_bytes: usize = std::env::var("HUB_MAX_FILE_RELAY_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(lumenark_hub_api::DEFAULT_MAX_FILE_RELAY_BYTES);
+    let file_request_ttl_seconds: i64 = std::env::var("HUB_FILE_REQUEST_TTL_SECONDS")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(lumenark_hub_api::DEFAULT_FILE_REQUEST_TTL_SECONDS);
 
     let pool = db::connect(&database_url).await?;
     db::migrate(&pool).await?;
 
     let store: Arc<dyn RenditionStore> = Arc::new(FilesystemStore::new(data_dir.as_str()));
     let state = AppState::new(pool, rate_limit_per_minute, store, max_rendition_bytes)
-        .with_gallery_page_size(gallery_page_size);
+        .with_gallery_page_size(gallery_page_size)
+        .with_max_file_relay_bytes(max_file_relay_bytes)
+        .with_file_request_ttl_seconds(file_request_ttl_seconds);
+
+    // Housekeeping for store-and-forward file requests (M4 design §4):
+    // cancel stale requests and purge relay copies at startup and then
+    // periodically (at most hourly, at least minutely, always well within
+    // the TTL).
+    {
+        let pool = state.pool.clone();
+        let store = state.store.clone();
+        let ttl = state.file_request_ttl_seconds;
+        tokio::spawn(async move {
+            let interval_secs = (ttl / 2).clamp(60, 3600) as u64;
+            loop {
+                match lumenark_hub_api::maintenance::housekeep_file_requests(&pool, &store, ttl)
+                    .await
+                {
+                    Ok(n) if n > 0 => {
+                        eprintln!("lumenark-hub: housekeeping cancelled {n} stale file requests");
+                    }
+                    Ok(_) => {}
+                    Err(err) => eprintln!("lumenark-hub: housekeeping error: {err:?}"),
+                }
+                tokio::time::sleep(std::time::Duration::from_secs(interval_secs)).await;
+            }
+        });
+    }
+
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     eprintln!(

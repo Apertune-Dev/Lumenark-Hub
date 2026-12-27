@@ -6,6 +6,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
+use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
@@ -219,6 +220,9 @@ fn share_response(row: &db::ShareRow, counts: &db::ContributionCounts) -> ShareR
 }
 
 pub fn router(state: AppState) -> Router {
+    // Body limit for relay uploads, captured before state moves into the
+    // router (M4 slice 4).
+    let relay_limit = state.max_file_relay_bytes;
     let public = Router::new()
         .route("/enroll", post(enroll))
         .route("/pair", post(pair))
@@ -264,6 +268,20 @@ pub fn router(state: AppState) -> Router {
         // M4 slice 3 (design §3): change log & sync.
         .route("/projects/{id}/changes", post(push_changes).get(pull_changes))
         .route("/projects/{id}/snapshot", get(get_project_snapshot))
+        // M4 slice 4 (design §4): store-and-forward file requests. The
+        // relay upload route carries its own body limit (originals are
+        // large); axum's default 2 MiB would otherwise apply.
+        .route("/projects/{id}/file-requests", post(create_file_request))
+        .route(
+            "/file-requests/{id}",
+            get(get_file_request).delete(cancel_file_request),
+        )
+        .route(
+            "/file-requests/{id}/file",
+            put(upload_file_request_file)
+                .get(download_file_request_file)
+                .layer(axum::extract::DefaultBodyLimit::max(relay_limit)),
+        )
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1550,4 +1568,260 @@ async fn get_project_snapshot(
         changes: rows.iter().map(change_response).collect(),
         cursor,
     }))
+}
+
+// ---------------------------------------------------------------------------
+// M4 collaboration & sync, slice 4 (design §4): store-and-forward file
+// requests. Flow: requester creates a pending request → the pull response
+// surfaces it to syncing members → any member holding the file uploads it
+// (relay copy under `relay/`) → the requester downloads it → the relay copy
+// is deleted. Queued until a holder comes online (OQ-8); collaborators-only
+// authorization (OQ-8); requester-only download.
+// ---------------------------------------------------------------------------
+
+fn default_file_kind() -> String {
+    "original".to_string()
+}
+
+#[derive(Deserialize)]
+pub struct FileRequestCreateRequest {
+    record_id: Uuid,
+    #[serde(default = "default_file_kind")]
+    file_kind: String,
+}
+
+#[derive(Serialize)]
+pub struct FileRequestStatusResponse {
+    id: Uuid,
+    project_id: Uuid,
+    record_id: Uuid,
+    file_kind: String,
+    status: String,
+    requested_by_key_id: Uuid,
+    created_at: DateTime<Utc>,
+    ready_at: Option<DateTime<Utc>>,
+    delivered_at: Option<DateTime<Utc>>,
+}
+
+fn file_request_status_response(row: &db::FileRequestRow) -> FileRequestStatusResponse {
+    FileRequestStatusResponse {
+        id: row.id,
+        project_id: row.project_id,
+        record_id: row.record_id,
+        file_kind: row.file_kind.clone(),
+        status: row.status.clone(),
+        requested_by_key_id: row.requested_by_key_id,
+        created_at: row.created_at,
+        ready_at: row.ready_at,
+        delivered_at: row.delivered_at,
+    }
+}
+
+/// Load a file request only if the key may see it: the requester or the
+/// project owner; everything else is a 404 (no existence leak).
+async fn visible_file_request(
+    conn: &mut PgConnection,
+    key_id: Uuid,
+    request_id: Uuid,
+) -> Result<db::FileRequestRow, ApiError> {
+    let request = db::find_file_request(conn, request_id)
+        .await?
+        .ok_or_else(|| not_found("file request"))?;
+    if request.requested_by_key_id == key_id
+        || db::is_project_owner(conn, request.project_id, key_id).await?
+    {
+        Ok(request)
+    } else {
+        Err(not_found("file request"))
+    }
+}
+
+/// Create a file request (status `pending`); project members only
+/// (OQ-8a). The request queues until a member holding the file syncs and
+/// uploads it (OQ-8c). Audit: `file_request_created`.
+async fn create_file_request(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+    Json(req): Json<FileRequestCreateRequest>,
+) -> Result<(StatusCode, Json<FileRequestStatusResponse>), ApiError> {
+    if !matches!(req.file_kind.as_str(), "original" | "rendition") {
+        return Err(ApiError::bad_request(
+            "file_kind must be original or rendition",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    let id = db::create_file_request(&mut conn, project_id, req.record_id, &req.file_kind, key_id)
+        .await?;
+    db::record_audit(&mut conn, Some(key_id), "file_request_created", Some(id)).await?;
+    let row = db::find_file_request(&mut conn, id)
+        .await?
+        .ok_or_else(|| ApiError::internal("file request vanished after insert"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(file_request_status_response(&row)),
+    ))
+}
+
+/// File request status; requester or project owner only.
+async fn get_file_request(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(request_id): Path<Uuid>,
+) -> Result<Json<FileRequestStatusResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let request = visible_file_request(&mut conn, key_id, request_id).await?;
+    Ok(Json(file_request_status_response(&request)))
+}
+
+/// Fulfill a pending file request: any project member holding the file
+/// uploads the bytes; the Hub stores the relay copy and marks the request
+/// ready (M4 design §4). Size-capped by `max_file_relay_bytes` (413).
+/// Audit: `file_request_fulfilled`.
+async fn upload_file_request_file(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(request_id): Path<Uuid>,
+    body: axum::body::Bytes,
+) -> Result<Json<FileRequestStatusResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let request = db::find_file_request(&mut conn, request_id)
+        .await?
+        .ok_or_else(|| not_found("file request"))?;
+    // Authorization before validation (404, no existence leak); any member
+    // may fulfill.
+    member_project(&mut conn, key_id, request.project_id).await?;
+    if request.status != "pending" {
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "not_pending",
+            "file request is not pending",
+        ));
+    }
+    if body.is_empty() {
+        return Err(ApiError::bad_request("empty file body"));
+    }
+    if body.len() > state.max_file_relay_bytes {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!(
+                "file exceeds the {} byte relay limit",
+                state.max_file_relay_bytes
+            ),
+        ));
+    }
+    let relay = lumenark_hub_storage::relay_key(request_id);
+    state.store.put(&relay, &body).await.map_err(|err| {
+        eprintln!("lumenark-hub: storage error: {err}");
+        ApiError::internal("storage error")
+    })?;
+    if !db::mark_file_request_ready(&mut conn, request_id).await? {
+        // Lost a race with another fulfillment or a cancellation; purge
+        // the orphaned relay copy.
+        let _ = state.store.delete(&relay).await;
+        return Err(ApiError::new(
+            StatusCode::CONFLICT,
+            "not_pending",
+            "file request is not pending",
+        ));
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "file_request_fulfilled",
+        Some(request_id),
+    )
+    .await?;
+    let row = db::find_file_request(&mut conn, request_id)
+        .await?
+        .ok_or_else(|| ApiError::internal("file request vanished after update"))?;
+    Ok(Json(file_request_status_response(&row)))
+}
+
+/// Download a fulfilled file request: **requester key only** (M4 design
+/// §4); 409 while pending, 404 once delivered or cancelled. Marks the
+/// request delivered and deletes the relay copy after reading (a purge
+/// failure is logged, not fatal — the bytes are already in hand). Audit:
+/// `file_request_delivered`.
+async fn download_file_request_file(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(request_id): Path<Uuid>,
+) -> Result<Response, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let request = db::find_file_request(&mut conn, request_id)
+        .await?
+        .ok_or_else(|| not_found("file request"))?;
+    if request.requested_by_key_id != key_id {
+        return Err(not_found("file request"));
+    }
+    match request.status.as_str() {
+        "pending" => {
+            return Err(ApiError::new(
+                StatusCode::CONFLICT,
+                "not_ready",
+                "file is not ready yet",
+            ));
+        }
+        "ready" => {}
+        _ => return Err(not_found("file")),
+    }
+    let relay = lumenark_hub_storage::relay_key(request_id);
+    let bytes = state
+        .store
+        .get(&relay)
+        .await
+        .map_err(|err| {
+            eprintln!("lumenark-hub: storage error: {err}");
+            ApiError::internal("storage error")
+        })?
+        .ok_or_else(|| ApiError::internal("relay copy missing for ready request"))?;
+    db::mark_file_request_delivered(&mut conn, request_id).await?;
+    if let Err(err) = state.store.delete(&relay).await {
+        eprintln!("lumenark-hub: relay purge error for file request {request_id}: {err}");
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "file_request_delivered",
+        Some(request_id),
+    )
+    .await?;
+    Ok((
+        StatusCode::OK,
+        [(axum::http::header::CONTENT_TYPE, "application/octet-stream")],
+        bytes,
+    )
+        .into_response())
+}
+
+/// Cancel a pending or ready file request (requester or project owner) and
+/// purge any relay copy. Audit: `file_request_cancelled`.
+async fn cancel_file_request(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(request_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    visible_file_request(&mut conn, key_id, request_id).await?;
+    if !db::cancel_file_request(&mut conn, request_id).await? {
+        return Err(not_found("file request"));
+    }
+    if let Err(err) = state
+        .store
+        .delete(&lumenark_hub_storage::relay_key(request_id))
+        .await
+    {
+        eprintln!("lumenark-hub: relay purge error for file request {request_id}: {err}");
+    }
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        "file_request_cancelled",
+        Some(request_id),
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
 }

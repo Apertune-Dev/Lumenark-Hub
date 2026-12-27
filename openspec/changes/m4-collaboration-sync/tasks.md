@@ -48,21 +48,21 @@ from its test migration.
 
 ## Slice 4 — File requests (store-and-forward)
 
-- [ ] Relay storage: filesystem via existing storage trait under `relay/` prefix;
+- [x] Relay storage: filesystem via existing storage trait under `relay/` prefix;
   config `HUB_RELAY_DIR`, `HUB_MAX_FILE_RELAY_BYTES` (default 512 MiB),
   `HUB_FILE_REQUEST_TTL_SECONDS` (default 7 days) — wire into `AppState`/config like
   existing storage settings
-- [ ] Routes per design §4: create request, status, holder upload (PUT), requester
+- [x] Routes per design §4: create request, status, holder upload (PUT), requester
   download (GET, delete-after-delivery), cancel; collaborators-only authorization;
   requester-only download
-- [ ] Pull response surfaces pending requests to syncing members (slice 3 field
+- [x] Pull response surfaces pending requests to syncing members (slice 3 field
   populated)
-- [ ] Housekeeping task: cancel stale pending requests + purge relay copies (startup +
+- [x] Housekeeping task: cancel stale pending requests + purge relay copies (startup +
   periodic, nonce-cleanup pattern)
-- [ ] api tests: request queued while no holder online → holder syncs, sees pending
+- [x] api tests: request queued while no holder online → holder syncs, sees pending
   request, uploads → requester downloads → relay copy deleted; non-member 404;
   requester-only download enforced; size cap 413; cancel purges relay copy
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 5 — Journey, docs & archive
 
