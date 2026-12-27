@@ -1,0 +1,54 @@
+# API Versioning Policy
+
+This document is the versioning contract between Lumenark Hub and Lumenark
+client applications (platform spec COMP-01; M6 slice 2–3, OQ-17).
+
+## Version report
+
+`GET /api/v1/version` is **public** (no authentication, rate-limited like
+`/health`) and returns:
+
+```json
+{ "api_version": "1", "hub_version": "0.1.0" }
+```
+
+- `api_version` — the stable API major, matching the `/api/v1` URL prefix.
+  Clients compare this against the set of majors they support.
+- `hub_version` — the Hub crate version (`CARGO_PKG_VERSION` at build time).
+  Informational: useful in bug reports and fleet inventories; clients must
+  not gate features on it.
+
+A client that does not support the reported `api_version` SHALL report the
+mismatch clearly to the user (naming the Hub version and the supported
+majors) instead of failing opaquely — the platform spec's
+version-mismatch scenario.
+
+## Compatibility rules
+
+- **`/api/v1` is stable.** Breaking changes (removed or reshaped endpoints,
+  changed error codes, tightened validation that rejects previously accepted
+  requests) ship under a new major prefix such as `/api/v2`.
+- **Deprecation window:** when a new major ships, the previous major keeps
+  being served for at least one minor Hub release, documented in
+  `docs/roadmap.md` and the release notes, so clients can migrate.
+- **Additive changes are minor:** new endpoints, new optional request
+  fields, and new response fields are added under the existing major without
+  a version bump. Clients must ignore unknown response fields.
+- **Error codes are part of the contract:** a stable machine-readable
+  `code` (see `docs/api.md`) may gain new values in minor releases; existing
+  values are never reused with a different meaning.
+
+## Client responsibilities
+
+- Each Lumenark application release documents the Hub `api_version` majors
+  it supports in the Lumenark repository (its own OpenSpec change records
+  the bump).
+- Clients check `/api/v1/version` on first connect and after Hub upgrades
+  reported by sync errors, and surface mismatches per the rule above.
+
+## Hub responsibilities
+
+- The Hub records every API-affecting change in `docs/api.md` and, for
+  breaking changes, in a new OpenSpec change with a migration plan.
+- `api_version` only changes when a new major prefix is introduced; the
+  string is a constant in `crates/lumenark-hub-api/src/routes.rs`.
