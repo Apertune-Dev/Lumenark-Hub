@@ -194,3 +194,11 @@ design of record.
   `tests/guest_lifecycle.rs`; the existing contribution, journey, and
   share-management tests now thread session cookies (name claiming) and
   expect 303 for form posts.
+- **Owner decision 2026-12-27 (ADR-011).** The M4 machine-to-machine propagation
+  semantics for photo deletion were refined: deletion notices clean up local edits
+  without deleting remote files, collaboration files live in TTL caches (default 1
+  day) with on-demand re-fetch via Hub store-and-forward. Slice 4's Hub-side photo
+  removal from live shares (this change §5) is unaffected — it manages the share
+  gallery view, not the machine-to-machine file lifecycle; the "M4 tombstone
+  propagation" parenthetical in §5 refers to change records, whose client-side
+  effect is now specified in the collaboration spec.
