@@ -79,6 +79,32 @@ pub async fn create_user(conn: &mut PgConnection) -> Result<Uuid, sqlx::Error> {
         .await
 }
 
+/// Mark a user as (or unmark as) the Hub owner (desktop-client-support
+/// slice 2, H1). Returns true when the user exists.
+pub async fn set_hub_owner(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    is_owner: bool,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET is_hub_owner = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(is_owner)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Whether a user is the Hub owner (desktop-client-support slice 2, H1).
+/// Missing users are not owners.
+pub async fn is_hub_owner(conn: &mut PgConnection, user_id: Uuid) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT COALESCE((SELECT is_hub_owner FROM users WHERE id = $1), false)",
+    )
+    .bind(user_id)
+    .fetch_one(conn)
+    .await
+}
+
 /// Register a device key for a user; returns the new key id.
 pub async fn add_device_key(
     conn: &mut PgConnection,
@@ -1223,7 +1249,8 @@ pub async fn find_project(
 }
 
 /// List a user's projects: owned plus those where any of the user's device
-/// keys is a collaborator; soft-deleted projects are excluded.
+/// keys holds an active collaboration membership; soft-deleted projects and
+/// ended memberships are excluded (desktop-client-support slice 2, H1).
 pub async fn list_projects_for_user(
     conn: &mut PgConnection,
     user_id: Uuid,
@@ -1236,7 +1263,8 @@ pub async fn list_projects_for_user(
              p.owner_user_id = $1 OR EXISTS (
                  SELECT 1 FROM project_collaborators c
                  JOIN device_keys k ON k.id = c.key_id
-                 WHERE c.project_id = p.id AND k.user_id = $1))
+                 WHERE c.project_id = p.id AND k.user_id = $1
+                   AND c.ended_at IS NULL))
          ORDER BY p.created_at",
     )
     .bind(user_id)
@@ -1295,8 +1323,10 @@ pub struct CollaboratorRow {
     pub added_at: DateTime<Utc>,
 }
 
-/// Add a collaborator (membership is per device key); returns false when the
-/// key is already a collaborator of the project.
+/// Add a collaborator (membership rows are per device key; access is
+/// checked per user — desktop-client-support slice 2, H1). Re-adding a key
+/// whose membership ended revives the row (re-invite); adding an already
+/// active key is a no-op and returns false.
 pub async fn add_collaborator(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -1306,7 +1336,9 @@ pub async fn add_collaborator(
     let result = sqlx::query(
         "INSERT INTO project_collaborators (project_id, key_id, user_id)
          VALUES ($1, $2, $3)
-         ON CONFLICT (project_id, key_id) DO NOTHING",
+         ON CONFLICT (project_id, key_id) DO UPDATE
+             SET ended_at = NULL, added_at = now()
+             WHERE project_collaborators.ended_at IS NOT NULL",
     )
     .bind(project_id)
     .bind(key_id)
@@ -1316,35 +1348,47 @@ pub async fn add_collaborator(
     Ok(result.rows_affected() > 0)
 }
 
-/// Remove a collaborator; returns true when a row was deleted.
+/// End a collaborator's membership, effective immediately
+/// (desktop-client-support slice 2, H1). Membership is per user: every
+/// active row of the key's user in the project gets `ended_at` — records
+/// are kept, not deleted, so former members stay distinguishable from
+/// strangers. Returns true when at least one row was ended.
 pub async fn remove_collaborator(
     conn: &mut PgConnection,
     project_id: Uuid,
     key_id: Uuid,
 ) -> Result<bool, sqlx::Error> {
-    let result =
-        sqlx::query("DELETE FROM project_collaborators WHERE project_id = $1 AND key_id = $2")
-            .bind(project_id)
-            .bind(key_id)
-            .execute(conn)
-            .await?;
+    let result = sqlx::query(
+        "UPDATE project_collaborators SET ended_at = now()
+         WHERE project_id = $1 AND ended_at IS NULL
+           AND user_id = (SELECT user_id FROM device_keys WHERE id = $2)",
+    )
+    .bind(project_id)
+    .bind(key_id)
+    .execute(conn)
+    .await?;
     Ok(result.rows_affected() > 0)
 }
 
-/// Remove every collaborator of a project (project deletion revokes all
-/// memberships, M4 design §2); returns the number of rows deleted.
+/// End every collaborator membership of a project (project deletion
+/// revokes all memberships, M4 design §2; records kept per
+/// desktop-client-support slice 2, H1). Returns the number of rows ended.
 pub async fn remove_all_collaborators(
     conn: &mut PgConnection,
     project_id: Uuid,
 ) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM project_collaborators WHERE project_id = $1")
-        .bind(project_id)
-        .execute(conn)
-        .await?;
+    let result = sqlx::query(
+        "UPDATE project_collaborators SET ended_at = now()
+         WHERE project_id = $1 AND ended_at IS NULL",
+    )
+    .bind(project_id)
+    .execute(conn)
+    .await?;
     Ok(result.rows_affected())
 }
 
-/// List a project's collaborators with key label and display name.
+/// List a project's active collaborators with key label and display name
+/// (ended memberships are excluded).
 pub async fn list_collaborators(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -1354,7 +1398,7 @@ pub async fn list_collaborators(
          FROM project_collaborators c
          JOIN device_keys k ON k.id = c.key_id
          JOIN users u ON u.id = c.user_id
-         WHERE c.project_id = $1
+         WHERE c.project_id = $1 AND c.ended_at IS NULL
          ORDER BY c.added_at",
     )
     .bind(project_id)
@@ -1362,9 +1406,11 @@ pub async fn list_collaborators(
     .await
 }
 
-/// Membership check (M4 design §2): the key's user owns the project, or the
-/// key is a collaborator. Soft-deleted projects have no members. Key
-/// revocation is enforced upstream by the auth middleware.
+/// Membership check (M4 design §2; per user since desktop-client-support
+/// slice 2, H1): the key's user owns the project, or any of the user's
+/// device keys holds an active collaboration membership. Soft-deleted
+/// projects have no members. Key revocation is enforced upstream by the
+/// auth middleware.
 pub async fn is_project_member(
     conn: &mut PgConnection,
     project_id: Uuid,
@@ -1377,7 +1423,9 @@ pub async fn is_project_member(
          ) OR EXISTS (
              SELECT 1 FROM project_collaborators c
              JOIN projects p ON p.id = c.project_id
-             WHERE c.project_id = $1 AND c.key_id = $2 AND p.deleted_at IS NULL
+             JOIN device_keys k ON k.id = $2
+             WHERE c.project_id = $1 AND c.user_id = k.user_id
+               AND c.ended_at IS NULL AND p.deleted_at IS NULL
          )",
     )
     .bind(project_id)
@@ -1387,9 +1435,10 @@ pub async fn is_project_member(
 }
 
 /// All projects a key may sync — the inverse of `is_project_member`, same
-/// rule (owner via the key's user, or direct collaborator; soft-deleted
-/// excluded). Used by the change-notifications stream to compute the
-/// on-connect head events and membership filter (design §3).
+/// per-user rule (owner via the key's user, or any active membership row
+/// of the user; soft-deleted excluded). Used by the change-notifications
+/// stream to compute the on-connect head events and membership filter
+/// (design §3).
 pub async fn list_project_ids_for_key(
     conn: &mut PgConnection,
     key_id: Uuid,
@@ -1400,7 +1449,9 @@ pub async fn list_project_ids_for_key(
              p.owner_user_id = (SELECT user_id FROM device_keys WHERE id = $1)
              OR EXISTS (
                  SELECT 1 FROM project_collaborators c
-                 WHERE c.project_id = p.id AND c.key_id = $1))
+                 WHERE c.project_id = p.id
+                   AND c.user_id = (SELECT user_id FROM device_keys WHERE id = $1)
+                   AND c.ended_at IS NULL))
          ORDER BY p.created_at",
     )
     .bind(key_id)

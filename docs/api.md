@@ -38,7 +38,8 @@ crosses the network unencrypted. Localhost development may use plain HTTP.
 | `GET /keys` | bearer | List the user's device keys |
 | `DELETE /keys/{id}` | bearer | Revoke a key, effective immediately |
 | `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key |
-| `GET /audit` | bearer | List the 100 most recent audit entries |
+| `POST /projects/invitations/join` | none (redeems invite code) | Join a project as a **new identity**: `{"code","api_key","label","display_name"}` → `{"key_id","project_id"}`; creates the user, key, and membership in one transaction (desktop-client-support H1). Invalid/expired/used/limit codes → `403 invalid_code`; an already-registered key → `400` |
+| `GET /audit` | bearer, **Hub owner only** | List the 100 most recent audit entries; non-owner keys get `403 forbidden` |
 | `GET /health` | none | Liveness probe (`ok`) |
 | `GET /version` | none | Version report: `{"api_version": "1", "hub_version": "..."}` — see [versioning.md](versioning.md) |
 | `GET /events` | bearer | Change-notification stream (SSE): server-sent hints that a project's change log grew — see [Change notifications](#change-notifications-sse-hint-channel) |
@@ -83,14 +84,16 @@ curl -s http://127.0.0.1:8080/api/v1/keys \
 ## M2 owner endpoints (collections, photos, renditions, shares)
 
 All authenticated with the bearer API key like the M1 endpoints above
-(`Authorization: Bearer <api_key>`).
+(`Authorization: Bearer <api_key>`). Creating collections and shares is
+**Hub-owner only** (desktop-client-support H1): non-owner keys get
+`403 forbidden`.
 
 | Method & path | Purpose |
 |---|---|
-| `POST /api/v1/collections` | Create a collection `{"name": "..."}` → 201 |
+| `POST /api/v1/collections` | Create a collection `{"name": "..."}` → 201 (Hub owner only) |
 | `POST /api/v1/collections/{id}/photos` | Add photo metadata `{"title","caption","capture_time","metadata"}` → 201 |
 | `PUT /api/v1/photos/{id}/rendition?format=webp&width=2048&height=1365` | Upload rendition bytes (raw body) → rendition JSON |
-| `POST /api/v1/shares` | Create a share `{"collection_id","tier","expires_at","allow_location","metadata_visibility"}` → 201 with `url` (token shown once) |
+| `POST /api/v1/shares` | Create a share `{"collection_id","tier","expires_at","allow_location","metadata_visibility"}` → 201 with `url` (token shown once; Hub owner only) |
 | `GET /api/v1/shares` | List own shares with visible `contribution_counts` (never includes tokens or token hashes) |
 | `PATCH /api/v1/shares/{id}` | Change tier and/or extend expiration `{"tier","expires_at"}` (M3; future-only, unset fields keep values) → updated share |
 | `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
@@ -221,23 +224,32 @@ All endpoints below are authenticated with the bearer API key. **Authorization
 convention:** project-scoped endpoints check membership per request —
 non-members, removed collaborators, and missing projects are
 indistinguishable (`404 not_found`, no existence leak), and authorization runs
-before body validation. Membership is **per device key**; the project owner's
-user is implicitly a member via ownership. Owner-only endpoints additionally
-verify ownership. All mutations are audit-logged.
+before body validation. Membership is **per user** (desktop-client-support
+H1): all of a user's device keys share access, so a member's second computer
+sees and can open the project; the project owner's user is implicitly a member
+via ownership. Owner-only endpoints additionally verify ownership. All
+mutations are audit-logged.
+
+**Hub-owner distinction (desktop-client-support H1):** the first enrolled user
+is the Hub owner; users created by invitation join are not. Creating projects,
+collections, and shares, and `GET /audit`, are **Hub-owner only** — non-owner
+keys get `403 forbidden`. Non-owner users may still use `/pairing-codes` and
+`/pair`, but only to pair more computers with themselves.
 
 ### Projects & invitations
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| `POST /api/v1/projects` | any active key | Create a project `{"name","original_sync_enabled","file_cache_ttl_seconds"}` → 201. `original_sync_enabled` defaults to `false` (OQ-1: opt-in per project); `file_cache_ttl_seconds` defaults to `86400` (OQ-8: per-project cache TTL, validated 60–2592000) |
+| `POST /api/v1/projects` | **Hub owner** | Create a project `{"name","original_sync_enabled","file_cache_ttl_seconds"}` → 201. `original_sync_enabled` defaults to `false` (OQ-1: opt-in per project); `file_cache_ttl_seconds` defaults to `86400` (OQ-8: per-project cache TTL, validated 60–2592000) |
 | `GET /api/v1/projects` | any active key | List my projects (owned + collaborated via any of my keys; deleted excluded) |
 | `GET /api/v1/projects/{id}` | member | Project settings + collaborator list (key id, label, display name, added_at) |
 | `PATCH /api/v1/projects/{id}` | owner | Update name/settings (unset fields keep values; at least one required) |
 | `DELETE /api/v1/projects/{id}` | owner | Soft-delete: writes a project-level **tombstone change record**, revokes all memberships, in one transaction → 204. No client files are touched |
 | `POST /api/v1/projects/{id}/invite-codes` | owner | Create a single-use, 15-minute invite code → `{"code","expires_in_seconds"}`; shown once, SHA-256 hashed at rest, attempt-limited (5) |
-| `POST /api/v1/projects/invitations/redeem` | any active key | `{"code"}` → `{"project_id"}`; the key becomes a collaborator. Invalid/expired/used/limit codes → `403 invalid_code`; owners and existing members cannot redeem (code not consumed) |
-| `GET /api/v1/projects/{id}/collaborators` | member | List collaborators |
-| `DELETE /api/v1/projects/{id}/collaborators/{key_id}` | owner | Remove a collaborator, effective immediately → 204; the owner's own keys cannot be removed; already-synced changes remain attributed |
+| `POST /api/v1/projects/invitations/redeem` | any active key | `{"code"}` → `{"project_id"}`; the key's user becomes a collaborator. Invalid/expired/used/limit codes → `403 invalid_code`; owners and existing members cannot redeem (code not consumed). A former member re-redeeming revives their ended membership |
+| `GET /api/v1/projects/{id}/collaborators` | member | List active collaborators (ended memberships are excluded) |
+| `DELETE /api/v1/projects/{id}/collaborators/{key_id}` | owner | Remove a collaborator, effective immediately, **for the whole user** (all their keys) → 204; the owner's own keys cannot be removed; already-synced changes remain attributed. The membership row is kept with `ended_at` set (record, not delete) |
+| `DELETE /api/v1/projects/{id}/membership` | member | Leave the project (whole user) → 204; the owner gets `400`; non-members get `404`. Audit: `project_member_left` |
 | `PATCH /api/v1/identity/display-name` | any active key | `{"display_name"}` (≤ 100 chars, empty clears) — snapshotted onto change records at write time for attribution (COLLAB-03) |
 
 ### Change log & sync
