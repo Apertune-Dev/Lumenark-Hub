@@ -493,3 +493,48 @@ pub async fn redeem_invite(client: &TestClient, code: &str) -> Response<Body> {
         .authed("POST", "/api/v1/projects/invitations/redeem", &body)
         .await
 }
+
+/// Join a project as a new identity via the public invitation join route
+/// (desktop-client-support H1), with the invite code created by the owner
+/// carrying `role` (H3). Returns the joiner's client handle.
+pub async fn join_with_role(
+    owner: &TestClient,
+    project: Uuid,
+    role: &str,
+    display_name: &str,
+) -> TestClient {
+    let body = serde_json::json!({"role": role}).to_string();
+    let response = owner
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project}/invite-codes"),
+            &body,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let code = body_json(response).await["code"]
+        .as_str()
+        .unwrap()
+        .to_string();
+    let api_key = generate_api_key();
+    let join_body = serde_json::json!({
+        "code": code,
+        "api_key": api_key,
+        "label": "joined",
+        "display_name": display_name,
+    })
+    .to_string();
+    let request = Request::post("/api/v1/projects/invitations/join")
+        .header(header::CONTENT_TYPE, "application/json")
+        .body(Body::from(join_body))
+        .unwrap();
+    let response = owner.send(request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let json = body_json(response).await;
+    let key_id = Uuid::parse_str(json["key_id"].as_str().unwrap()).unwrap();
+    TestClient {
+        app: owner.app.clone(),
+        api_key,
+        key_id,
+    }
+}

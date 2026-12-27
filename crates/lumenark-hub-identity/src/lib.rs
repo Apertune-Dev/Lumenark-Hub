@@ -275,10 +275,13 @@ pub async fn authenticate(
 /// Create a single-use project invite code (M4 design §2, pairing-code
 /// pattern). Project ownership is authorized by the API layer before this
 /// is called; here the code mechanics run: generate, hash, store, audit.
+/// `role` is the membership role the code grants (desktop-client-support
+/// slice 3, H3).
 pub async fn create_project_invite_code(
     conn: &mut PgConnection,
     actor_key_id: Uuid,
     project_id: Uuid,
+    role: &str,
 ) -> Result<String, IdentityError> {
     require_active_key(conn, actor_key_id).await?;
     let code = generate_code::<INVITE_CODE_BYTES>();
@@ -289,6 +292,7 @@ pub async fn create_project_invite_code(
         project_id,
         &code_hash(&code),
         actor_key_id,
+        role,
         expires_at,
     )
     .await?;
@@ -372,7 +376,7 @@ pub async fn join_project_with_invite_code(
     if !db::claim_project_invite_code(&mut tx, row.id, key_id).await? {
         return Err(IdentityError::InvalidInviteCode);
     }
-    db::add_collaborator(&mut tx, row.project_id, key_id, user_id).await?;
+    db::add_collaborator(&mut tx, row.project_id, key_id, user_id, &row.role).await?;
     db::record_audit(
         &mut tx,
         Some(key_id),
@@ -425,7 +429,14 @@ pub async fn redeem_project_invite_code(
     if !db::claim_project_invite_code(&mut tx, row.id, actor_key_id).await? {
         return Err(IdentityError::InvalidInviteCode);
     }
-    db::add_collaborator(&mut tx, row.project_id, actor_key_id, key.user_id).await?;
+    db::add_collaborator(
+        &mut tx,
+        row.project_id,
+        actor_key_id,
+        key.user_id,
+        &row.role,
+    )
+    .await?;
     db::record_audit(
         &mut tx,
         Some(actor_key_id),

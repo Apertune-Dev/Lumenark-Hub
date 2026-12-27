@@ -171,13 +171,13 @@ async fn collaborator_add_list_remove(pool: PgPool) {
             .unwrap()
     );
     assert!(
-        add_collaborator(&mut conn, project, other_key, other_user)
+        add_collaborator(&mut conn, project, other_key, other_user, "edit")
             .await
             .unwrap()
     );
     // Duplicate add is a no-op.
     assert!(
-        !add_collaborator(&mut conn, project, other_key, other_user)
+        !add_collaborator(&mut conn, project, other_key, other_user, "edit")
             .await
             .unwrap()
     );
@@ -258,6 +258,7 @@ async fn invite_code_single_use_expiry_and_attempt_limit(pool: PgPool) {
         project,
         &[9u8; 32],
         owner_key,
+        "edit",
         Utc::now() + Duration::minutes(15),
     )
     .await
@@ -291,6 +292,7 @@ async fn invite_code_single_use_expiry_and_attempt_limit(pool: PgPool) {
         project,
         &[8u8; 32],
         owner_key,
+        "edit",
         Utc::now() - Duration::minutes(1),
     )
     .await
@@ -307,6 +309,7 @@ async fn invite_code_single_use_expiry_and_attempt_limit(pool: PgPool) {
         project,
         &[7u8; 32],
         owner_key,
+        "edit",
         Utc::now() + Duration::minutes(15),
     )
     .await
