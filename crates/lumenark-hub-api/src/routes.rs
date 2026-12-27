@@ -6,7 +6,7 @@
 
 use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, post, put};
+use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Json, Router};
 use chrono::{DateTime, Utc};
 use lumenark_hub_db as db;
@@ -243,8 +243,11 @@ pub fn router(state: AppState) -> Router {
         .route("/collections", post(create_collection))
         .route("/collections/{id}/photos", post(create_photo))
         .route("/photos/{id}/rendition", put(upload_rendition))
+        .route("/photos/{id}", delete(delete_photo))
         .route("/shares", post(create_share).get(list_shares))
         .route("/shares/{id}", delete(revoke_share).patch(patch_share))
+        .route("/shares/{id}/contributions", get(list_share_contributions))
+        .route("/contributions/{kind}/{id}", patch(moderate_contribution))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -632,4 +635,161 @@ async fn patch_share(
         .ok_or_else(|| ApiError::internal("share vanished after update"))?;
     let counts = db::count_share_contributions(&mut conn, share_id).await?;
     Ok(Json(share_response(&row, &counts)))
+}
+
+/// Soft-remove a photo (M3 design §5): sets `removed_at`; the gallery grid,
+/// detail, rendition serving, and contribution endpoints then 404 it.
+/// Idempotent; rendition rows and files remain (M4/M6 cleanup). Audit:
+/// `photo.remove`.
+async fn delete_photo(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(photo_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let photo = db::find_photo(&mut conn, photo_id)
+        .await?
+        .ok_or_else(|| not_found("photo"))?;
+    owned_collection(&mut conn, key.user_id, photo.collection_id).await?;
+    if db::remove_photo(&mut conn, photo_id).await? {
+        db::record_audit(&mut conn, Some(key_id), "photo.remove", Some(photo_id)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Owner moderation list of a share's contributions, including hidden and
+/// tombstoned rows (M3 design §4).
+#[derive(Serialize)]
+pub struct ShareContributionsResponse {
+    share_id: Uuid,
+    comments: Vec<db::CommentRow>,
+    ratings: Vec<db::RatingEntryRow>,
+    color_tags: Vec<db::ColorTagEntryRow>,
+}
+
+/// List all contributions of one of the owner's shares, including hidden and
+/// tombstoned rows (M3 design §4).
+async fn list_share_contributions(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(share_id): Path<Uuid>,
+) -> Result<Json<ShareContributionsResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let share = db::find_share(&mut conn, share_id)
+        .await?
+        .ok_or_else(|| not_found("share"))?;
+    owned_collection(&mut conn, key.user_id, share.collection_id).await?;
+    let comments = db::list_moderation_comments(&mut conn, share_id).await?;
+    let ratings = db::list_moderation_ratings(&mut conn, share_id).await?;
+    let color_tags = db::list_moderation_color_tags(&mut conn, share_id).await?;
+    Ok(Json(ShareContributionsResponse {
+        share_id,
+        comments,
+        ratings,
+        color_tags,
+    }))
+}
+
+/// Verify the share that owns a contribution belongs to the authenticated
+/// user; foreign and missing shares are indistinguishable (404, no existence
+/// leak).
+async fn owned_contribution_share(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    share_id: Uuid,
+) -> Result<(), ApiError> {
+    let share = db::find_share(conn, share_id)
+        .await?
+        .ok_or_else(|| not_found("contribution"))?;
+    owned_collection(conn, user_id, share.collection_id)
+        .await
+        .map(|_| ())
+}
+
+/// Moderation payload (M3 design §4). Comments map to their tombstone
+/// column; ratings and color tags to the hidden column.
+#[derive(Deserialize)]
+pub struct ModerationRequest {
+    hidden: bool,
+}
+
+#[derive(Serialize)]
+pub struct ModerationResponse {
+    id: Uuid,
+    kind: String,
+    hidden: bool,
+}
+
+/// Hide or unhide one contribution of the owner's share (M3 design §4).
+/// Ownership is checked via the contribution's share and collection before
+/// any mutation. Audit: `<kind>.hide` / `<kind>.unhide` with the
+/// contribution id as target.
+async fn moderate_contribution(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path((kind, contribution_id)): Path<(String, Uuid)>,
+    Json(req): Json<ModerationRequest>,
+) -> Result<Json<ModerationResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let (share_id, singular): (Uuid, &str) = match kind.as_str() {
+        "comments" => (
+            db::find_comment(&mut conn, contribution_id)
+                .await?
+                .ok_or_else(|| not_found("contribution"))?
+                .share_id,
+            "comment",
+        ),
+        "ratings" => (
+            db::find_rating(&mut conn, contribution_id)
+                .await?
+                .ok_or_else(|| not_found("contribution"))?
+                .share_id,
+            "rating",
+        ),
+        "color_tags" => (
+            db::find_color_tag(&mut conn, contribution_id)
+                .await?
+                .ok_or_else(|| not_found("contribution"))?
+                .share_id,
+            "color_tag",
+        ),
+        _ => {
+            return Err(ApiError::bad_request(
+                "kind must be comments, ratings, or color_tags",
+            ));
+        }
+    };
+    owned_contribution_share(&mut conn, key.user_id, share_id).await?;
+    match kind.as_str() {
+        "comments" => {
+            db::set_comment_tombstone(&mut conn, contribution_id, req.hidden).await?;
+        }
+        "ratings" => {
+            db::set_rating_hidden(&mut conn, contribution_id, req.hidden).await?;
+        }
+        "color_tags" => {
+            db::set_color_tag_hidden(&mut conn, contribution_id, req.hidden).await?;
+        }
+        _ => {
+            return Err(ApiError::bad_request(
+                "kind must be comments, ratings, or color_tags",
+            ));
+        }
+    }
+    let action = if req.hidden { "hide" } else { "unhide" };
+    db::record_audit(
+        &mut conn,
+        Some(key_id),
+        &format!("{singular}.{action}"),
+        Some(contribution_id),
+    )
+    .await?;
+    Ok(Json(ModerationResponse {
+        id: contribution_id,
+        kind,
+        hidden: req.hidden,
+    }))
 }

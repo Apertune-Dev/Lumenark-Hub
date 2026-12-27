@@ -410,3 +410,32 @@ pub async fn get_cookie(client: &TestClient, path: &str, cookie: Option<&str>) -
     let request = builder.body(Body::empty()).unwrap();
     client.send(request).await
 }
+
+/// Build a client for a second, unrelated user (inserted directly via SQL —
+/// enroll is first-owner-only). For foreign-ownership 404 tests: foreign and
+/// missing resources must be indistinguishable.
+pub async fn foreign_client(client: &TestClient, pool: &PgPool) -> TestClient {
+    let mut secret = [0u8; 32];
+    rand::fill(&mut secret);
+    let signing = SigningKey::from_bytes(&secret);
+    let public_key = signing.verifying_key().to_bytes();
+    let user_id: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
+        .fetch_one(pool)
+        .await
+        .unwrap();
+    let key_id: Uuid = sqlx::query_scalar(
+        "INSERT INTO device_keys (user_id, public_key, label)
+         VALUES ($1, $2, 'foreign') RETURNING id",
+    )
+    .bind(user_id)
+    .bind(public_key.as_slice())
+    .fetch_one(pool)
+    .await
+    .unwrap();
+    TestClient {
+        app: client.app.clone(),
+        signing,
+        key_id,
+        nonce_counter: 0,
+    }
+}

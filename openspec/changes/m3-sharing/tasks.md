@@ -37,15 +37,15 @@ unittests) must be green before each PR.
 
 ## Owner moderation
 
-- [ ] `GET /api/v1/shares/{id}/contributions` (all kinds, incl. hidden, with
+- [x] `GET /api/v1/shares/{id}/contributions` (all kinds, incl. hidden, with
   ownership check)
-- [ ] `PATCH /api/v1/contributions/{kind}/{id}` hide/unhide with audit entries
+- [x] `PATCH /api/v1/contributions/{kind}/{id}` hide/unhide with audit entries
 
 ## Photo removal
 
-- [ ] `DELETE /api/v1/photos/{id}` (soft remove, idempotent, audit
+- [x] `DELETE /api/v1/photos/{id}` (soft remove, idempotent, audit
   `photo.remove`)
-- [ ] Gallery grid/detail/rendition/contribution routes 404 on removed photos
+- [x] Gallery grid/detail/rendition/contribution routes 404 on removed photos
 
 ## Verification and docs
 
