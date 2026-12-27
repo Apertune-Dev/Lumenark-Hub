@@ -5,6 +5,11 @@ on:
     branches: [main]
   pull_request:
 
+# Least-privilege token (CodeQL actions/missing-workflow-permissions): the
+# workflow only checks out code and runs checks, so read-only contents.
+permissions:
+  contents: read
+
 jobs:
   docs-check:
     runs-on: ubuntu-latest
