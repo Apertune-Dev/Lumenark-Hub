@@ -18,20 +18,20 @@ parentheses.
 ## Identity (identity spec)
 
 - [x] Ed25519 public key storage and signature verification (`ed25519-v1`)
-- [ ] `POST /api/v1/enroll`: first key becomes owner; closed (403) afterwards; returns the one-time recovery code; lockout warning documented
-- [ ] `POST /api/v1/pairing-codes` + `POST /api/v1/pair`: single-use, 10-minute expiry, max 5 attempts, hashed storage only
-- [ ] `GET /api/v1/keys` and `DELETE /api/v1/keys/{id}`: list and revoke; revocation effective immediately; last-key revocation forces the recovery flow
-- [ ] `POST /api/v1/recover`: single-use recovery code; revokes old keys; registers the new owner key
+- [x] `POST /api/v1/enroll`: first key becomes owner; closed (403) afterwards; returns the one-time recovery code; lockout warning documented
+- [x] `POST /api/v1/pairing-codes` + `POST /api/v1/pair`: single-use, 10-minute expiry, max 5 attempts, hashed storage only
+- [x] `GET /api/v1/keys` and `DELETE /api/v1/keys/{id}`: list and revoke; revocation effective immediately; last-key revocation forces the recovery flow
+- [x] `POST /api/v1/recover`: single-use recovery code; revokes old keys; registers the new owner key
 - [x] Audit log writes for all identity operations (platform spec: audit log)
 
 ## Authentication middleware (identity spec: request authentication)
 
-- [ ] Signed-request verification per design §4: key lookup, revocation check, alg header, ±300 s timestamp window, nonce replay store with expiry cleanup
-- [ ] Rate limiting on `/enroll`, `/pair`, `/recover`, `/pairing-codes` (platform spec: rate limiting)
-- [ ] JSON error format on all routes; `GET /api/v1/health` unauthenticated
+- [x] Signed-request verification per design §4: key lookup, revocation check, alg header, ±300 s timestamp window, nonce replay store with expiry cleanup
+- [x] Rate limiting on `/enroll`, `/pair`, `/recover`, `/pairing-codes` (platform spec: rate limiting)
+- [x] JSON error format on all routes; `GET /api/v1/health` unauthenticated
 
 ## Dev tooling & tests
 
-- [ ] `lumenark-hub-cli`: local keypair generation and request signing for tests (never deployed; the Hub never generates production keys)
-- [ ] Integration tests: enroll → pair → list → revoke → recover flows; replay rejection; expired pairing code; wrong signature; enroll closed after first owner
-- [ ] Document the M1 API endpoints; update [roadmap](../../../docs/roadmap.md) status when tasks complete
+- [x] `lumenark-hub-cli`: local keypair generation and request signing for tests (never deployed; the Hub never generates production keys)
+- [x] Integration tests: enroll → pair → list → revoke → recover flows; replay rejection; expired pairing code; wrong signature; enroll closed after first owner
+- [x] Document the M1 API endpoints; update [roadmap](../../../docs/roadmap.md) status when tasks complete

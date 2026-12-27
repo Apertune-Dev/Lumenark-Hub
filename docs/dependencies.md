@@ -29,6 +29,7 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | thiserror | 2.0.24 | MIT OR Apache-2.0 | Dual-licensed. |
 | chrono | 0.4.46 | MIT OR Apache-2.0 | Dual-licensed. Timestamp mapping for sqlx rows. |
 | rand | 0.10.5 | MIT OR Apache-2.0 | Dual-licensed. Secure random bytes for pairing/recovery codes (`rand::fill`). |
+| tower | 0.5.3 | MIT | Dev-dependency only: HTTP tests via `tower::ServiceExt::oneshot` (api crate). |
 
 ## Evaluated, not approved
 

@@ -51,8 +51,10 @@ thiserror = "2"
 
 # Utilities
 uuid = { version = "1", features = ["v4", "serde"] }
-chrono = "0.4"
+chrono = { version = "0.4", features = ["serde"] }
 rand = "0.10"
+# Dev-only: HTTP testing via tower::ServiceExt::oneshot
+tower = { version = "0.5", features = ["util"] }
 
 [workspace.lints.rust]
 unsafe_code = "deny" # FFI wrapper crates may override this explicitly

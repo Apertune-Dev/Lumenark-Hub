@@ -49,6 +49,17 @@ pub fn to_hex(bytes: &[u8]) -> String {
     out
 }
 
+/// Decode hex (either case) into bytes; None on odd length or bad digits.
+pub fn from_hex(s: &str) -> Option<Vec<u8>> {
+    if s.len() % 2 != 0 {
+        return None;
+    }
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).ok())
+        .collect()
+}
+
 /// SHA-256 of a request body as lowercase hex — the last line of the
 /// canonical signing string (M1 design §4).
 pub fn body_hash_hex(body: &[u8]) -> String {
@@ -105,6 +116,14 @@ mod tests {
             body_hash_hex(b""),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
+    }
+
+    #[test]
+    fn from_hex_roundtrip() {
+        assert_eq!(from_hex("00abFF"), Some(vec![0x00, 0xab, 0xff]));
+        assert_eq!(from_hex("abc"), None);
+        assert_eq!(from_hex("zz"), None);
+        assert_eq!(from_hex(&to_hex(&[1, 2, 3])), Some(vec![1, 2, 3]));
     }
 
     #[test]
