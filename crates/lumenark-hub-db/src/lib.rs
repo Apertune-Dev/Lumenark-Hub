@@ -318,6 +318,28 @@ pub async fn record_audit(
     Ok(())
 }
 
+/// Record an audit entry with a structured details payload (M5 conflict
+/// auditing, design §4). Same semantics as [`record_audit`] plus details.
+pub async fn record_audit_with_details(
+    conn: &mut PgConnection,
+    actor_key_id: Option<Uuid>,
+    action: &str,
+    target: Option<Uuid>,
+    details: &serde_json::Value,
+) -> Result<(), sqlx::Error> {
+    sqlx::query(
+        "INSERT INTO audit_log (actor_key_id, action, target, details)
+         VALUES ($1, $2, $3, $4)",
+    )
+    .bind(actor_key_id)
+    .bind(action)
+    .bind(target)
+    .bind(details)
+    .execute(conn)
+    .await?;
+    Ok(())
+}
+
 /// Count audit log entries for an action (tests and the audit endpoint).
 pub async fn count_audit_actions(
     conn: &mut PgConnection,
@@ -337,14 +359,38 @@ pub struct AuditRow {
     pub action: String,
     pub target: Option<Uuid>,
     pub created_at: DateTime<Utc>,
+    /// Structured details (M5 conflict entries carry project_id, record_id,
+    /// outcome, …); NULL for pre-M5 entries.
+    pub details: Option<serde_json::Value>,
 }
 
 /// List the most recent audit entries, newest first.
 pub async fn list_audit(conn: &mut PgConnection, limit: i64) -> Result<Vec<AuditRow>, sqlx::Error> {
     sqlx::query_as::<_, AuditRow>(
-        "SELECT id, actor_key_id, action, target, created_at
+        "SELECT id, actor_key_id, action, target, created_at, details
          FROM audit_log ORDER BY id DESC LIMIT $1",
     )
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// List a project's audit entries, newest first (M5 design §4): rows whose
+/// target is the project id, or whose details carry the project id (M5
+/// conflict entries). `target` is a UUID column (migration 0102).
+pub async fn list_project_audit(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    limit: i64,
+) -> Result<Vec<AuditRow>, sqlx::Error> {
+    sqlx::query_as::<_, AuditRow>(
+        "SELECT id, actor_key_id, action, target, created_at, details
+         FROM audit_log
+         WHERE target = $1 OR details->>'project_id' = $1::text
+         ORDER BY id DESC
+         LIMIT $2",
+    )
+    .bind(project_id)
     .bind(limit)
     .fetch_all(conn)
     .await
@@ -1481,6 +1527,9 @@ pub struct ProjectChangeRow {
     pub schema_version: i32,
     pub payload: serde_json::Value,
     pub tombstone: bool,
+    /// M5 resolution marker (OQ-12): NULL = ordinary change, 'overwrite' =
+    /// stored via the resolution path (push marker, OQ-9).
+    pub resolution: Option<String>,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1499,6 +1548,8 @@ pub struct NewProjectChange {
     pub schema_version: i32,
     pub payload: serde_json::Value,
     pub tombstone: bool,
+    /// M5 resolution marker; None for ordinary changes.
+    pub resolution: Option<String>,
 }
 
 /// Append a change record; returns the Hub-assigned sequence number, or
@@ -1511,8 +1562,9 @@ pub async fn insert_project_change(
     sqlx::query_scalar::<_, i64>(
         "INSERT INTO project_changes
              (id, project_id, record_id, record_type, field, revision, author_key_id,
-              author_display_name, client_timestamp, schema_version, payload, tombstone)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+              author_display_name, client_timestamp, schema_version, payload, tombstone,
+              resolution)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
          ON CONFLICT (id) DO NOTHING
          RETURNING seq",
     )
@@ -1528,6 +1580,7 @@ pub async fn insert_project_change(
     .bind(change.schema_version)
     .bind(&change.payload)
     .bind(change.tombstone)
+    .bind(change.resolution.as_deref())
     .fetch_optional(conn)
     .await
 }
@@ -1543,7 +1596,7 @@ pub async fn list_project_changes_since(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, created_at
+                payload, tombstone, resolution, created_at
          FROM project_changes
          WHERE project_id = $1 AND seq > $2
          ORDER BY seq
@@ -1572,7 +1625,7 @@ pub async fn find_conflicting_change(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, created_at
+                payload, tombstone, resolution, created_at
          FROM project_changes
          WHERE project_id = $1 AND record_id = $2
            AND field IS NOT DISTINCT FROM $3
@@ -1612,7 +1665,7 @@ pub async fn find_project_change_by_id(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, created_at
+                payload, tombstone, resolution, created_at
          FROM project_changes WHERE id = $1",
     )
     .bind(change_id)
