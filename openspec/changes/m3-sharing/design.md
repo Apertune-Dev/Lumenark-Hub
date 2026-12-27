@@ -147,3 +147,17 @@ the recorded decision (mandatory expiration). No other spec text changes.
 
 None new. Cookie handling uses axum/http primitives; hashing reuses
 `core::sha256_bytes`; randomness reuses `rand`.
+
+## Implementation notes (apply phase)
+
+Refinements recorded during implementation; the sections above remain the
+design of record.
+
+- **Slice 1 (schema + db).** Migration `20261227000104_m3_lifecycle.sql` as
+  designed, plus a lookup index on `guest_sessions (share_id, secret_hash)`
+  for cookie verification. `PhotoRow` gained `removed_at` (find/list SELECTs
+  updated); gallery filtering arrives with the photo-removal slice.
+  Upsert responses (`RatingRow`/`ColorTagRow`) are unchanged; moderation uses
+  the new `RatingEntryRow`/`ColorTagEntryRow`. `update_share` uses COALESCE so
+  unset fields keep their values. Postgres `timestamptz` truncates to
+  microseconds — tests compare at that precision.
