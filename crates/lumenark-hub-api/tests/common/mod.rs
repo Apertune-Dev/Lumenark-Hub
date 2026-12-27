@@ -167,6 +167,13 @@ impl TestClient {
         Self::enroll_with(state).await
     }
 
+    /// Build a client from a caller-provided AppState (used by the
+    /// stream-connections slice 2 pool-exhaustion test, which needs a pool with
+    /// a tiny max_connections).
+    pub async fn with_state(state: AppState) -> (Self, String) {
+        Self::enroll_with(state).await
+    }
+
     /// Build a client and also return a clone of its AppState, with a fast
     /// event-stream heartbeat (change-notifications tests drive the stream
     /// task directly).

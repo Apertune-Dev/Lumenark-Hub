@@ -318,50 +318,78 @@ async fn refresh_membership(
 /// projects the key still collaborates on, refreshed on each heartbeat
 /// tick. Ends when the client disconnects (send fails) or the broadcast
 /// channel closes; the guard releases the stream slot on drop.
-pub async fn run_event_stream(
-    state: AppState,
-    key_id: Uuid,
-    _guard: EventStreamGuard,
-    tx: mpsc::Sender<StreamMsg>,
-) {
-    let mut conn = match state.pool.acquire().await {
-        Ok(conn) => conn,
+/// Acquire a connection for one database touch, logging and returning None
+/// on failure. Hints are best-effort (spec); the client's next pull recovers
+/// everything, so a failed acquisition skips the touch rather than ending
+/// the stream.
+async fn acquire(state: &AppState) -> Option<sqlx::pool::PoolConnection<sqlx::Postgres>> {
+    match state.pool.acquire().await {
+        Ok(conn) => Some(conn),
         Err(err) => {
             eprintln!("lumenark-hub: events stream db error: {err}");
-            return;
+            None
         }
-    };
+    }
+}
+
+/// On-connect burst (design §2): resolve the stream's user, audit the
+/// connect, and send the current head seq of every joined project so a
+/// reconnecting client can compare against its cursor. Uses one short-lived
+/// pool acquisition — the connection drops when this returns. Returns None
+/// when the stream must not start (key vanished, or the client went away
+/// during the heads).
+async fn on_connect(
+    state: &AppState,
+    key_id: Uuid,
+    tx: &mpsc::Sender<StreamMsg>,
+) -> Option<(Uuid, HashSet<Uuid>)> {
+    let mut conn = acquire(state).await?;
     // The stream's user (H5 audiences are per user, not per key).
     let user_id = match db::find_device_key(&mut conn, key_id).await {
         Ok(Some(key)) => key.user_id,
         Ok(None) => {
             eprintln!("lumenark-hub: events stream key vanished");
-            return;
+            return None;
         }
         Err(err) => {
             eprintln!("lumenark-hub: events stream db error: {err}");
-            return;
+            return None;
         }
     };
     db::record_audit(&mut conn, Some(key_id), "events.connect", Some(key_id))
         .await
         .ok();
-
-    // On-connect head events (design §2): current head seq per joined
-    // project, so a reconnecting client can compare against its cursor.
-    let mut member_of: HashSet<Uuid> = match db::list_project_ids_for_key(&mut conn, key_id).await {
+    let member_of: HashSet<Uuid> = match db::list_project_ids_for_key(&mut conn, key_id).await {
         Ok(ids) => ids.into_iter().collect(),
         Err(err) => {
             eprintln!("lumenark-hub: events membership error: {err}");
             HashSet::new()
         }
     };
-    for project_id in member_of.clone() {
-        if !send_head(&mut conn, &tx, project_id).await {
-            audit_disconnect(&state, key_id).await;
-            return;
+    for project_id in &member_of {
+        if !send_head(&mut conn, tx, *project_id).await {
+            audit_disconnect(state, key_id).await;
+            return None;
         }
     }
+    Some((user_id, member_of))
+}
+
+pub async fn run_event_stream(
+    state: AppState,
+    key_id: Uuid,
+    _guard: EventStreamGuard,
+    tx: mpsc::Sender<StreamMsg>,
+) {
+    // Stream-connections change (design §6): a stream NEVER holds a pool
+    // connection across loop iterations. The on-connect burst uses one
+    // short-lived acquisition; each hint and each heartbeat then acquires
+    // and releases around its own database touch, so any number of open
+    // streams within the per-key cap cannot exhaust the pool or block API
+    // requests.
+    let Some((user_id, mut member_of)) = on_connect(&state, key_id, &tx).await else {
+        return;
+    };
 
     let mut hints = state.events_tx.subscribe();
     let mut heartbeat = tokio::time::interval_at(
@@ -373,6 +401,11 @@ pub async fn run_event_stream(
             hint = hints.recv() => {
                 match hint {
                     Ok(hint) => {
+                        // Acquire for this hint only; the connection drops
+                        // when the arm ends.
+                        let Some(mut conn) = acquire(&state).await else {
+                            continue;
+                        };
                         if !handle_event(&mut conn, &mut member_of, key_id, user_id, hint, &tx).await {
                             break;
                         }
@@ -387,6 +420,9 @@ pub async fn run_event_stream(
                 if tx.send(StreamMsg::Ping).await.is_err() {
                     break;
                 }
+                let Some(mut conn) = acquire(&state).await else {
+                    continue;
+                };
                 if !refresh_membership(&mut conn, &mut member_of, key_id, &tx).await {
                     break;
                 }
