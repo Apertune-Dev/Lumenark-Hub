@@ -35,16 +35,16 @@ from its test migration.
 
 ## Slice 3 — Change log & sync endpoints
 
-- [ ] `POST /api/v1/projects/{id}/changes` (push): batch, per-change results
+- [x] `POST /api/v1/projects/{id}/changes` (push): batch, per-change results
   (accepted/duplicate/conflict/invalid), `base_cursor` conflict detection per design §3,
   attribution (key id + display-name snapshot), idempotent dedup
-- [ ] `GET /api/v1/projects/{id}/changes` (pull): `since` cursor, limit, delivery order
+- [x] `GET /api/v1/projects/{id}/changes` (pull): `since` cursor, limit, delivery order
   by seq, `pending_file_requests` in response (empty until slice 4)
-- [ ] `GET /api/v1/projects/{id}/snapshot` (baseline): full log + cursor
-- [ ] api tests: push/pull round-trip between two keys, retry-dedup, conflict on same
+- [x] `GET /api/v1/projects/{id}/snapshot` (baseline): full log + cursor
+- [x] api tests: push/pull round-trip between two keys, retry-dedup, conflict on same
   field vs merge on different fields, interrupted-resume cursor semantics, baseline
   snapshot completeness, removed-collaborator push rejected
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 4 — File requests (store-and-forward)
 

@@ -261,6 +261,9 @@ pub fn router(state: AppState) -> Router {
         .route("/projects/{id}/invite-codes", post(create_project_invite_code))
         .route("/projects/invitations/redeem", post(redeem_project_invitation))
         .route("/identity/display-name", patch(set_display_name))
+        // M4 slice 3 (design §3): change log & sync.
+        .route("/projects/{id}/changes", post(push_changes).get(pull_changes))
+        .route("/projects/{id}/snapshot", get(get_project_snapshot))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1170,5 +1173,381 @@ async fn set_display_name(
     .await?;
     Ok(Json(DisplayNameResponse {
         display_name: req.display_name,
+    }))
+}
+
+// ---------------------------------------------------------------------------
+// M4 collaboration & sync, slice 3 (design §3): change log & sync endpoints.
+// ---------------------------------------------------------------------------
+
+/// Maximum changes accepted in one push batch.
+const MAX_PUSH_BATCH: usize = 500;
+/// Default and maximum pull page size.
+const DEFAULT_PULL_LIMIT: i64 = 500;
+const MAX_PULL_LIMIT: i64 = 1000;
+
+/// Record types the Hub accepts in change records (design §1 schema
+/// comment); payloads remain opaque per record_type + schema_version.
+const RECORD_TYPES: [&str; 8] = [
+    "photo",
+    "comment",
+    "rating",
+    "color_tag",
+    "keyword",
+    "metadata_field",
+    "edit_graph",
+    "project",
+];
+
+fn default_schema_version() -> i32 {
+    1
+}
+
+fn default_pull_limit() -> i64 {
+    DEFAULT_PULL_LIMIT
+}
+
+#[derive(Deserialize)]
+pub struct PushChangesRequest {
+    /// The client's last synced cursor; conflict detection compares server
+    /// changes newer than this (design §3).
+    #[serde(default)]
+    base_cursor: i64,
+    changes: Vec<PushChange>,
+}
+
+#[derive(Deserialize)]
+pub struct PushChange {
+    /// Client-generated globally unique change id (idempotent push dedup).
+    id: Uuid,
+    record_id: Uuid,
+    record_type: String,
+    /// NULL scopes record-level changes (e.g. tombstones).
+    field: Option<String>,
+    revision: i32,
+    /// Author device UTC clock; the Hub stores it unmodified.
+    client_timestamp: DateTime<Utc>,
+    #[serde(default = "default_schema_version")]
+    schema_version: i32,
+    /// Opaque, versioned by record_type + schema_version.
+    #[serde(default = "empty_object")]
+    payload: serde_json::Value,
+    #[serde(default)]
+    tombstone: bool,
+}
+
+#[derive(Serialize)]
+#[serde(tag = "status", rename_all = "snake_case")]
+pub enum PushResult {
+    Accepted {
+        id: Uuid,
+        seq: i64,
+    },
+    Duplicate {
+        id: Uuid,
+    },
+    Conflict {
+        id: Uuid,
+        record_id: Uuid,
+        field: Option<String>,
+        server_seq: i64,
+        server_revision: i32,
+        server_author_key_id: Uuid,
+    },
+    Invalid {
+        id: Uuid,
+        message: String,
+    },
+}
+
+#[derive(Serialize)]
+pub struct PushChangesResponse {
+    results: Vec<PushResult>,
+    cursor: i64,
+}
+
+#[derive(Serialize)]
+pub struct ChangeRecordResponse {
+    seq: i64,
+    id: Uuid,
+    record_id: Uuid,
+    record_type: String,
+    field: Option<String>,
+    revision: i32,
+    author_key_id: Uuid,
+    author_display_name: String,
+    client_timestamp: DateTime<Utc>,
+    schema_version: i32,
+    payload: serde_json::Value,
+    tombstone: bool,
+}
+
+#[derive(Serialize)]
+pub struct FileRequestInfo {
+    id: Uuid,
+    record_id: Uuid,
+    file_kind: String,
+    requested_by_key_id: Uuid,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct PullChangesResponse {
+    changes: Vec<ChangeRecordResponse>,
+    cursor: i64,
+    /// Open file requests in the project, so a syncing member learns what
+    /// files are wanted (populated from slice 4; M4 design §3–§4).
+    pending_file_requests: Vec<FileRequestInfo>,
+}
+
+#[derive(Deserialize)]
+pub struct PullQuery {
+    #[serde(default)]
+    since: i64,
+    #[serde(default = "default_pull_limit")]
+    limit: i64,
+}
+
+#[derive(Serialize)]
+pub struct SnapshotResponse {
+    changes: Vec<ChangeRecordResponse>,
+    cursor: i64,
+}
+
+fn change_response(row: &db::ProjectChangeRow) -> ChangeRecordResponse {
+    ChangeRecordResponse {
+        seq: row.seq,
+        id: row.id,
+        record_id: row.record_id,
+        record_type: row.record_type.clone(),
+        field: row.field.clone(),
+        revision: row.revision,
+        author_key_id: row.author_key_id,
+        author_display_name: row.author_display_name.clone(),
+        client_timestamp: row.client_timestamp,
+        schema_version: row.schema_version,
+        payload: row.payload.clone(),
+        tombstone: row.tombstone,
+    }
+}
+
+fn file_request_info(row: &db::FileRequestRow) -> FileRequestInfo {
+    FileRequestInfo {
+        id: row.id,
+        record_id: row.record_id,
+        file_kind: row.file_kind.clone(),
+        requested_by_key_id: row.requested_by_key_id,
+        created_at: row.created_at,
+    }
+}
+
+fn validate_push_change(c: &PushChange) -> Result<(), String> {
+    if !RECORD_TYPES.contains(&c.record_type.as_str()) {
+        return Err(format!(
+            "record_type must be one of: {}",
+            RECORD_TYPES.join(", ")
+        ));
+    }
+    if let Some(field) = &c.field
+        && (field.is_empty() || field.chars().count() > 200)
+    {
+        return Err("field must be 1-200 characters when present".to_string());
+    }
+    if c.revision < 1 {
+        return Err("revision must be >= 1".to_string());
+    }
+    if c.schema_version < 1 {
+        return Err("schema_version must be >= 1".to_string());
+    }
+    Ok(())
+}
+
+/// Outcome of the pre-insert checks for one pushed change (push phase 1).
+enum PushPlan {
+    Accept(db::NewProjectChange),
+    Duplicate(Uuid),
+    Conflict {
+        id: Uuid,
+        record_id: Uuid,
+        field: Option<String>,
+        server: db::ProjectChangeRow,
+    },
+    Invalid(Uuid, String),
+}
+
+/// Validate, dedup, and conflict-check one pushed change against the
+/// pre-push server state (M4 design §3). Conflicting changes are not
+/// stored; resolution flows arrive with M5.
+async fn plan_push_change(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    base_cursor: i64,
+    author_key_id: Uuid,
+    author_display_name: &str,
+    c: &PushChange,
+) -> Result<PushPlan, ApiError> {
+    if let Err(message) = validate_push_change(c) {
+        return Ok(PushPlan::Invalid(c.id, message));
+    }
+    // Idempotent push: a change id that already exists is a retry.
+    if db::find_project_change_by_id(conn, c.id).await?.is_some() {
+        return Ok(PushPlan::Duplicate(c.id));
+    }
+    if let Some(server) = db::find_conflicting_change(
+        conn,
+        project_id,
+        c.record_id,
+        c.field.as_deref(),
+        base_cursor,
+        c.id,
+    )
+    .await?
+    {
+        return Ok(PushPlan::Conflict {
+            id: c.id,
+            record_id: c.record_id,
+            field: c.field.clone(),
+            server,
+        });
+    }
+    Ok(PushPlan::Accept(db::NewProjectChange {
+        id: c.id,
+        project_id,
+        record_id: c.record_id,
+        record_type: c.record_type.clone(),
+        field: c.field.clone(),
+        revision: c.revision,
+        author_key_id,
+        author_display_name: author_display_name.to_string(),
+        client_timestamp: c.client_timestamp,
+        schema_version: c.schema_version,
+        payload: c.payload.clone(),
+        tombstone: c.tombstone,
+    }))
+}
+
+/// Push a batch of change records (M4 design §3). Per-change results are
+/// returned in request order: accepted (with the Hub-assigned seq),
+/// duplicate (idempotent retry), conflict (same record+field changed on the
+/// server since base_cursor — not stored), or invalid (validation message).
+/// Phase 1 checks every change against the pre-push state so changes within
+/// one batch never conflict with each other; phase 2 inserts accepted
+/// changes in one transaction. Attribution snapshots the author's display
+/// name at write time.
+async fn push_changes(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+    Json(req): Json<PushChangesRequest>,
+) -> Result<Json<PushChangesResponse>, ApiError> {
+    if req.changes.is_empty() || req.changes.len() > MAX_PUSH_BATCH {
+        return Err(ApiError::bad_request(format!(
+            "changes must contain 1-{MAX_PUSH_BATCH} items"
+        )));
+    }
+    if req.base_cursor < 0 {
+        return Err(ApiError::bad_request("base_cursor must be >= 0"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    // Authorization before any per-change work (404, no existence leak).
+    member_project(&mut conn, key_id, project_id).await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let display_name = db::find_user_display_name(&mut conn, key.user_id)
+        .await?
+        .unwrap_or_default();
+
+    let mut plans = Vec::with_capacity(req.changes.len());
+    for c in &req.changes {
+        plans.push(
+            plan_push_change(
+                &mut conn,
+                project_id,
+                req.base_cursor,
+                key_id,
+                &display_name,
+                c,
+            )
+            .await?,
+        );
+    }
+
+    let mut results = Vec::with_capacity(plans.len());
+    let mut tx = conn.begin().await?;
+    for plan in plans {
+        results.push(match plan {
+            PushPlan::Accept(change) => {
+                match db::insert_project_change(&mut tx, &change).await? {
+                    Some(seq) => PushResult::Accepted { id: change.id, seq },
+                    // Lost an insert race with an identical retry: dedup.
+                    None => PushResult::Duplicate { id: change.id },
+                }
+            }
+            PushPlan::Duplicate(id) => PushResult::Duplicate { id },
+            PushPlan::Conflict {
+                id,
+                record_id,
+                field,
+                server,
+            } => PushResult::Conflict {
+                id,
+                record_id,
+                field,
+                server_seq: server.seq,
+                server_revision: server.revision,
+                server_author_key_id: server.author_key_id,
+            },
+            PushPlan::Invalid(id, message) => PushResult::Invalid { id, message },
+        });
+    }
+    tx.commit().await?;
+    let cursor = db::max_project_change_seq(&mut conn, project_id).await?;
+    Ok(Json(PushChangesResponse { results, cursor }))
+}
+
+/// Pull changes newer than the client's cursor, in delivery (seq) order
+/// (M4 design §3). The client advances its cursor only after applying;
+/// interrupted syncs resume from the last consistent cursor. The response
+/// also surfaces the project's pending file requests (slice 4).
+async fn pull_changes(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+    Query(query): Query<PullQuery>,
+) -> Result<Json<PullChangesResponse>, ApiError> {
+    if query.since < 0 || query.limit < 1 || query.limit > MAX_PULL_LIMIT {
+        return Err(ApiError::bad_request(format!(
+            "since must be >= 0 and limit 1-{MAX_PULL_LIMIT}"
+        )));
+    }
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    let rows =
+        db::list_project_changes_since(&mut conn, project_id, query.since, query.limit).await?;
+    let cursor = rows.last().map(|r| r.seq).unwrap_or(query.since);
+    let pending = db::list_pending_file_requests(&mut conn, project_id).await?;
+    Ok(Json(PullChangesResponse {
+        changes: rows.iter().map(change_response).collect(),
+        cursor,
+        pending_file_requests: pending.iter().map(file_request_info).collect(),
+    }))
+}
+
+/// Baseline sync (M4 design §3): the complete change log plus the current
+/// cursor, for a client's first sync. The client folds the log into full
+/// project state. Returned in one response; paging through very large logs
+/// works via repeated pull calls, and Hub-side log compaction is a deferred
+/// open point (design §3).
+async fn get_project_snapshot(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<SnapshotResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    let rows = db::list_project_changes_since(&mut conn, project_id, 0, i64::MAX).await?;
+    let cursor = db::max_project_change_seq(&mut conn, project_id).await?;
+    Ok(Json(SnapshotResponse {
+        changes: rows.iter().map(change_response).collect(),
+        cursor,
     }))
 }

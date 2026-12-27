@@ -1603,6 +1603,23 @@ pub async fn max_project_change_seq(
     .await
 }
 
+/// Find a change record by its globally unique client-generated id (the
+/// idempotent-push dedup pre-check; mirrors the UNIQUE constraint on id).
+pub async fn find_project_change_by_id(
+    conn: &mut PgConnection,
+    change_id: Uuid,
+) -> Result<Option<ProjectChangeRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectChangeRow>(
+        "SELECT seq, id, project_id, record_id, record_type, field, revision,
+                author_key_id, author_display_name, client_timestamp, schema_version,
+                payload, tombstone, created_at
+         FROM project_changes WHERE id = $1",
+    )
+    .bind(change_id)
+    .fetch_optional(conn)
+    .await
+}
+
 /// A row of `file_requests` (store-and-forward, M4 design §4).
 #[derive(Debug, FromRow)]
 pub struct FileRequestRow {
