@@ -66,16 +66,16 @@ from its test migration.
 
 ## Slice 5 — Journey, docs & archive
 
-- [ ] End-to-end journey test (api tests): two-key collaboration — project creation,
+- [x] End-to-end journey test (api tests): two-key collaboration — project creation,
   invite, bidirectional sync, conflict detection, removal, file request lifecycle
-- [ ] Smoke script extended with a bearer-curl two-key collaboration flow; run against
+- [x] Smoke script extended with a bearer-curl two-key collaboration flow; run against
   the real binary (like M3.5) and record the result in the PR
-- [ ] `docs/api.md`: collaboration & sync section (all endpoints, request/response
+- [x] `docs/api.md`: collaboration & sync section (all endpoints, request/response
   shapes, cursor semantics, conflict contract, file-request flow, settings)
-- [ ] `docs/requirements.md` / `docs/roadmap.md`: M4 row → Done (on merge)
-- [ ] Archive the change: `git mv openspec/changes/m4-collaboration-sync
+- [x] `docs/requirements.md` / `docs/roadmap.md`: M4 row → Done (on merge)
+- [x] Archive the change: `git mv openspec/changes/m4-collaboration-sync
   openspec/changes/archive/<date>-m4-collaboration-sync/`
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Deferred (explicitly not M4)
 
