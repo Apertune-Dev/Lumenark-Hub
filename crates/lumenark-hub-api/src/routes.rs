@@ -259,8 +259,7 @@ pub fn router(state: AppState) -> Router {
         // the handler's own size check remains the authoritative cap.
         .route(
             "/photos/{id}/rendition",
-            put(upload_rendition)
-                .layer(axum::extract::DefaultBodyLimit::max(rendition_limit)),
+            put(upload_rendition).layer(axum::extract::DefaultBodyLimit::max(rendition_limit)),
         )
         .route("/photos/{id}", delete(delete_photo))
         .route("/shares", post(create_share).get(list_shares))
@@ -283,11 +282,20 @@ pub fn router(state: AppState) -> Router {
             "/projects/{id}/collaborators/{key_id}",
             delete(remove_project_collaborator),
         )
-        .route("/projects/{id}/invite-codes", post(create_project_invite_code))
-        .route("/projects/invitations/redeem", post(redeem_project_invitation))
+        .route(
+            "/projects/{id}/invite-codes",
+            post(create_project_invite_code),
+        )
+        .route(
+            "/projects/invitations/redeem",
+            post(redeem_project_invitation),
+        )
         .route("/identity/display-name", patch(set_display_name))
         // M4 slice 3 (design §3): change log & sync.
-        .route("/projects/{id}/changes", post(push_changes).get(pull_changes))
+        .route(
+            "/projects/{id}/changes",
+            post(push_changes).get(pull_changes),
+        )
         .route("/projects/{id}/snapshot", get(get_project_snapshot))
         // M4 slice 4 (design §4): store-and-forward file requests. The
         // relay upload route carries its own body limit (originals are
