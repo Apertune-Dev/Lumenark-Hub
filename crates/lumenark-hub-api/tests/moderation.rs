@@ -440,14 +440,14 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
         "photo.remove audited once in {actions:?}"
     );
 
-    // Rendition rows and files remain (M4/M6 cleanup); the contribution
-    // remains listed for moderation.
+    // Rendition rows and files are deleted with the photo (photo-removal-file-
+    // deletion change, PR B); the contribution remains listed for moderation.
     let renditions: i64 = sqlx::query_scalar("SELECT count(*) FROM renditions WHERE photo_id = $1")
         .bind(photo_a)
         .fetch_one(&pool)
         .await
         .unwrap();
-    assert_eq!(renditions, 1, "rendition row remains after soft remove");
+    assert_eq!(renditions, 0, "rendition rows deleted with the photo");
     let response = client
         .authed(
             "GET",

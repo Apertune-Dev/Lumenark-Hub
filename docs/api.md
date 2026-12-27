@@ -100,7 +100,7 @@ All authenticated with the bearer API key like the M1 endpoints above
 | `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
 | `GET /api/v1/shares/{id}/contributions` | Moderation list: all comments (incl. tombstoned), ratings, and color tags (incl. hidden) of the share with author, timestamps, revisions, and flags (M3) |
 | `PATCH /api/v1/contributions/{kind}/{id}` | Hide/unhide one contribution `{"hidden": bool}`, `kind` ∈ `comments\|ratings\|color_tags` (M3; comments map to the tombstone column) → `{"id","kind","hidden"}` |
-| `DELETE /api/v1/photos/{id}` | Soft-remove a photo (M3; idempotent) → 204; the gallery then 404s it everywhere |
+| `DELETE /api/v1/photos/{id}` | Soft-remove a photo (M3; idempotent) → 204; the gallery then 404s it everywhere. The photo's rendition rows are deleted in the same transaction and its stored rendition files best-effort after commit (photo-removal-file-deletion change; file-delete failures are logged, not fatal) |
 
 Rendition uploads carry raw image bytes as the request body — send them with
 `curl --data-binary @file` (binary-safe) plus the bearer header. `format` must be
@@ -134,9 +134,11 @@ id as target). Hidden and tombstoned contributions stay listed in the
 moderation list but are excluded from gallery rendering and
 `contribution_counts`; the owner can unhide them at any time. Soft-removing a
 photo sets `removed_at`: the grid, detail, rendition serving, and all
-contribution endpoints then answer `404` for it, while rendition rows and
-files remain on the Hub (cleanup arrives with M4/M6) and its contributions
-remain visible in the moderation list. `photo.remove` is audit-logged once
+contribution endpoints then answer `404` for it. The photo's rendition rows
+are deleted in the same transaction as the soft-delete and its stored
+rendition files are deleted best-effort after commit (failures logged, not
+fatal — photo-removal-file-deletion change); its contributions remain visible
+in the moderation list. `photo.remove` is audit-logged once
 per photo (repeat deletes are idempotent `204`s).
 
 ## Public gallery (`/s/{token}`)
