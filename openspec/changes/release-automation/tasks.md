@@ -7,19 +7,21 @@ branches, merged in order. No implementation before this change is approved and 
 
 ## Slice 1 — Release workflow: gate + packages + GitHub release (design §1–§2, §5–§6)
 
-- [ ] `.github/workflows/release.yml`: tag trigger `v*`, gate job running the five
+- [x] `.github/workflows/release.yml`: tag trigger `v*`, gate job running the five
       checks on the tagged commit (postgres service container as in CI), build job
       running `scripts/build-packages.sh` (after `apt install rpm`), release job
       creating the GitHub release with `out/` artifacts attached
-- [ ] Pre-release detection from the tag identifier (design §5); `--generate-notes`
-      default (open point 6)
-- [ ] Scoped `GITHUB_TOKEN` permissions per job (design §4); actions pinned per owner
-      decision (open point 4)
-- [ ] Dry run on a throwaway tag: gate → build → pre-release created with both
-      packages; verify assets download; clean up test release/tag (design §9)
-- [ ] `docs/versioning.md`: tag scheme (`vX.Y.Z` ↔ `hub_version`, pre-release
+- [x] Pre-release detection from the tag identifier (design §5); `--generate-notes`
+      default (open point 6 — owner merged the proposal with the recommended options)
+- [x] Scoped `GITHUB_TOKEN` permissions per job (design §4); actions pinned by full
+      commit SHA (open point 4 — recommended option)
+- [x] Dry run on throwaway tag `v0.0.0-rc.0` (pointing at the branch commit):
+      gate passed, packages built on a clean ubuntu runner, pre-release created with
+      both packages (auto-detected), `.deb` downloaded and validated with dpkg-deb;
+      test release + remote tag + local tag all deleted afterwards (design §9)
+- [x] `docs/versioning.md`: tag scheme (`vX.Y.Z` ↔ `hub_version`, pre-release
       identifiers)
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 2 — Registry publishing + docs (design §3, §8)
 
