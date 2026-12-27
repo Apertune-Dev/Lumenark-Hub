@@ -19,6 +19,7 @@ use uuid::Uuid;
 use crate::AppState;
 use crate::auth;
 use crate::error::ApiError;
+use crate::events;
 
 #[derive(Deserialize)]
 pub struct KeyRequest {
@@ -324,8 +325,18 @@ pub fn router(state: AppState) -> Router {
             auth::rate_limit,
         ));
 
+    // Change notifications (design §2): a long-lived SSE stream, so it is
+    // exempt from the per-minute request limiter and bounded by the per-key
+    // stream cap instead. Authentication is the same bearer middleware.
+    let events = Router::new()
+        .route("/events", get(events::events_handler))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            auth::auth_middleware,
+        ));
+
     Router::new()
-        .nest("/api/v1", public.merge(authed))
+        .nest("/api/v1", public.merge(authed).merge(events))
         .with_state(state)
 }
 
@@ -1137,6 +1148,10 @@ async fn delete_project(
     db::remove_all_collaborators(&mut tx, project_id).await?;
     db::record_audit(&mut tx, Some(key_id), "project.delete", Some(project_id)).await?;
     tx.commit().await?;
+    // The tombstone grew the log; publish a hint (no members remain on a
+    // deleted project, so streams filter it out — uniform with push).
+    let cursor = db::max_project_change_seq(&mut conn, project_id).await?;
+    events::publish_hint(&state, project_id, cursor);
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1674,6 +1689,14 @@ async fn push_changes(
     }
     tx.commit().await?;
     let cursor = db::max_project_change_seq(&mut conn, project_id).await?;
+    // Notify open streams when the log actually grew (design §4); hints are
+    // best-effort and carry no payloads.
+    if results
+        .iter()
+        .any(|r| matches!(r, PushResult::Accepted { .. }))
+    {
+        events::publish_hint(&state, project_id, cursor);
+    }
     Ok(Json(PushChangesResponse { results, cursor }))
 }
 

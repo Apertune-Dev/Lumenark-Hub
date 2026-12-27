@@ -90,6 +90,11 @@ async fn run() -> Result<(), StartupError> {
     let require_tls: bool = std::env::var("HUB_REQUIRE_TLS")
         .map(|v| v != "0")
         .unwrap_or(true);
+    // Concurrent change-notification streams per API key (design §4).
+    let max_event_streams_per_key: usize = std::env::var("HUB_MAX_EVENT_STREAMS_PER_KEY")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(lumenark_hub_api::DEFAULT_MAX_EVENT_STREAMS_PER_KEY);
 
     let pool = db::connect(&database_url).await?;
     db::migrate(&pool).await?;
@@ -99,7 +104,8 @@ async fn run() -> Result<(), StartupError> {
         .with_gallery_page_size(gallery_page_size)
         .with_max_file_relay_bytes(max_file_relay_bytes)
         .with_file_request_ttl_seconds(file_request_ttl_seconds)
-        .with_require_tls(require_tls);
+        .with_require_tls(require_tls)
+        .with_max_event_streams_per_key(max_event_streams_per_key);
 
     // Housekeeping for store-and-forward file requests (M4 design §4):
     // cancel stale requests and purge relay copies at startup and then

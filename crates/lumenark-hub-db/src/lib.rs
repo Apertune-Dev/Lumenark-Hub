@@ -1386,6 +1386,28 @@ pub async fn is_project_member(
     .await
 }
 
+/// All projects a key may sync — the inverse of `is_project_member`, same
+/// rule (owner via the key's user, or direct collaborator; soft-deleted
+/// excluded). Used by the change-notifications stream to compute the
+/// on-connect head events and membership filter (design §3).
+pub async fn list_project_ids_for_key(
+    conn: &mut PgConnection,
+    key_id: Uuid,
+) -> Result<Vec<Uuid>, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "SELECT p.id FROM projects p
+         WHERE p.deleted_at IS NULL AND (
+             p.owner_user_id = (SELECT user_id FROM device_keys WHERE id = $1)
+             OR EXISTS (
+                 SELECT 1 FROM project_collaborators c
+                 WHERE c.project_id = p.id AND c.key_id = $1))
+         ORDER BY p.created_at",
+    )
+    .bind(key_id)
+    .fetch_all(conn)
+    .await
+}
+
 /// Owner check for owner-only endpoints: the key belongs to the project's
 /// owning user and the project is not soft-deleted.
 pub async fn is_project_owner(

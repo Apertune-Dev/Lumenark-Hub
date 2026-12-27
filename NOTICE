@@ -36,6 +36,7 @@ with this distribution where the respective licenses require them.
 - sqlx 0.9.1 — MIT OR Apache-2.0
 - thiserror 2.0.24 — MIT OR Apache-2.0
 - tokio 1.55.0 — MIT
+- tokio-stream 0.1.19 — MIT
 - tower 0.5.3 — MIT
 - tracing 0.1.45 — MIT
 - uuid 1.30.0 — Apache-2.0 OR MIT
