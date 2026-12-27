@@ -177,7 +177,7 @@ async fn detail(
     let guest_author = guest_author_if_session(&mut conn, &ctx, &headers).await?;
     let photo = db::find_photo(&mut conn, photo_id)
         .await?
-        .filter(|p| p.collection_id == ctx.share.collection_id)
+        .filter(|p| p.collection_id == ctx.share.collection_id && p.removed_at.is_none())
         .ok_or_else(|| not_found("photo"))?;
     let rendition = match db::find_rendition(&mut conn, photo_id, "webp").await? {
         Some(rendition) => rendition,
@@ -224,7 +224,7 @@ async fn serve_rendition(
     let mut conn = state.pool.acquire().await?;
     let photo = db::find_photo(&mut conn, photo_id)
         .await?
-        .filter(|p| p.collection_id == ctx.share.collection_id)
+        .filter(|p| p.collection_id == ctx.share.collection_id && p.removed_at.is_none())
         .ok_or_else(|| not_found("rendition"))?;
     let rendition = db::find_rendition(&mut conn, photo.id, format)
         .await?
@@ -546,9 +546,11 @@ async fn ensure_photo_in_share(
     ctx: &GalleryShare,
     photo_id: Uuid,
 ) -> Result<(), ApiError> {
+    // Soft-removed photos 404 everywhere in the gallery, including all
+    // contribution endpoints (M3 design §5).
     db::find_photo(conn, photo_id)
         .await?
-        .filter(|p| p.collection_id == ctx.share.collection_id)
+        .filter(|p| p.collection_id == ctx.share.collection_id && p.removed_at.is_none())
         .ok_or_else(|| not_found("photo"))?;
     Ok(())
 }

@@ -202,3 +202,24 @@ design of record.
   gallery view, not the machine-to-machine file lifecycle; the "M4 tombstone
   propagation" parenthetical in §5 refers to change records, whose client-side
   effect is now specified in the collaboration spec.
+- **Slice 4 (owner moderation & photo removal).** `GET /api/v1/shares/{id}/contributions`
+  returns the share's comments (incl. tombstoned), ratings, and color tags
+  (incl. hidden) with author, timestamps, revisions, and flags; the db row
+  types gained `serde::Serialize` (same pattern as `ContributionCounts` in
+  slice 2). `PATCH /api/v1/contributions/{kind}/{id}` with `{"hidden": bool}`
+  maps comments to the tombstone column and ratings/color tags to the hidden
+  column; ownership is verified via the contribution's share → collection
+  **before** any mutation, so foreign and missing contributions are
+  indistinguishable (404). Audit actions are `comment.hide`/`comment.unhide`,
+  `rating.hide`/…, `color_tag.hide`/… with the contribution id as target.
+  `DELETE /api/v1/photos/{id}` sets `removed_at` (idempotent — a second
+  delete is 204 without a duplicate audit entry, matching `revoke_share`);
+  rendition rows and files remain. Gallery filtering: `count_gallery_photos`
+  and `list_gallery_page` gained `removed_at IS NULL`; the detail handler,
+  rendition serving, and `ensure_photo_in_share` (which gates every
+  contribution endpoint) 404 on removed photos. Contributions on removed
+  photos stay listed in the moderation list and in contribution counts —
+  removal hides the photo, not its history. Three new end-to-end tests in
+  `tests/moderation.rs`; `tests/common/mod.rs` gained a `foreign_client`
+  helper (second user inserted via SQL, since enroll is first-owner-only)
+  for foreign-ownership 404 assertions.

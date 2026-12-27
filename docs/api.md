@@ -97,6 +97,9 @@ nonce + body hash; query parameters are validated server-side but not signed
 | `GET /api/v1/shares` | List own shares with visible `contribution_counts` (never includes tokens or token hashes) |
 | `PATCH /api/v1/shares/{id}` | Change tier and/or extend expiration `{"tier","expires_at"}` (M3; future-only, unset fields keep values) → updated share |
 | `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
+| `GET /api/v1/shares/{id}/contributions` | Moderation list: all comments (incl. tombstoned), ratings, and color tags (incl. hidden) of the share with author, timestamps, revisions, and flags (M3) |
+| `PATCH /api/v1/contributions/{kind}/{id}` | Hide/unhide one contribution `{"hidden": bool}`, `kind` ∈ `comments\|ratings\|color_tags` (M3; comments map to the tombstone column) → `{"id","kind","hidden"}` |
+| `DELETE /api/v1/photos/{id}` | Soft-remove a photo (M3; idempotent) → 204; the gallery then 404s it everywhere |
 
 Rendition uploads carry raw image bytes as the request body; sign them with
 `lumenark-hub-cli sign --body-file <path>` (binary-safe — `--body` cannot carry
@@ -116,6 +119,20 @@ create response. `tier` is `read`, `comment`, or `comment+rate`;
 Owner actions
 (`collection.create`, `photo.create`, `rendition.upload`, `share.create`,
 `share.update`, `share.revoke`) are written to the audit log.
+
+**Moderation and photo removal (M3).** The moderation list and hide/unhide
+endpoints verify ownership via the contribution's share and collection before
+any mutation; foreign and missing resources are indistinguishable (`404`, no
+existence leak). Hide/unhide is audit-logged (`comment.hide` /
+`comment.unhide`, `rating.hide`/…, `color_tag.hide`/… with the contribution
+id as target). Hidden and tombstoned contributions stay listed in the
+moderation list but are excluded from gallery rendering and
+`contribution_counts`; the owner can unhide them at any time. Soft-removing a
+photo sets `removed_at`: the grid, detail, rendition serving, and all
+contribution endpoints then answer `404` for it, while rendition rows and
+files remain on the Hub (cleanup arrives with M4/M6) and its contributions
+remain visible in the moderation list. `photo.remove` is audit-logged once
+per photo (repeat deletes are idempotent `204`s).
 
 ## Public gallery (`/s/{token}`)
 

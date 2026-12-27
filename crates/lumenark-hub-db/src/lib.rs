@@ -628,7 +628,8 @@ pub struct GalleryPhotoRow {
     pub height: i32,
 }
 
-/// Count photos of a collection that have at least one rendition.
+/// Count photos of a collection that have at least one rendition and are not
+/// soft-removed (M3 design §5).
 pub async fn count_gallery_photos(
     conn: &mut PgConnection,
     collection_id: Uuid,
@@ -636,6 +637,7 @@ pub async fn count_gallery_photos(
     sqlx::query_scalar::<_, i64>(
         "SELECT count(*) FROM photos p
          WHERE p.collection_id = $1
+           AND p.removed_at IS NULL
            AND EXISTS (SELECT 1 FROM renditions r WHERE r.photo_id = p.id)",
     )
     .bind(collection_id)
@@ -644,7 +646,8 @@ pub async fn count_gallery_photos(
 }
 
 /// List one gallery page of a collection: photos with their preferred
-/// rendition (WebP first), oldest first (M2 design §5).
+/// rendition (WebP first), oldest first (M2 design §5). Soft-removed photos
+/// are excluded (M3 design §5).
 pub async fn list_gallery_page(
     conn: &mut PgConnection,
     collection_id: Uuid,
@@ -663,6 +666,7 @@ pub async fn list_gallery_page(
              LIMIT 1
          ) r ON true
          WHERE p.collection_id = $1
+           AND p.removed_at IS NULL
          ORDER BY p.created_at, p.id
          LIMIT $2 OFFSET $3",
     )
@@ -673,8 +677,9 @@ pub async fn list_gallery_page(
     .await
 }
 
-/// A row of `comments` (M2 design §2).
-#[derive(Debug, FromRow)]
+/// A row of `comments` (M2 design §2); serialized for the owner moderation
+/// list (M3 design §4).
+#[derive(Debug, FromRow, serde::Serialize)]
 pub struct CommentRow {
     pub id: Uuid,
     pub share_id: Uuid,
@@ -923,7 +928,7 @@ pub async fn list_moderation_comments(
 }
 
 /// A rating row for moderation lists and lookups (M3 design §4).
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, FromRow, serde::Serialize)]
 pub struct RatingEntryRow {
     pub id: Uuid,
     pub share_id: Uuid,
@@ -936,7 +941,7 @@ pub struct RatingEntryRow {
 }
 
 /// A color-tag row for moderation lists and lookups.
-#[derive(Debug, Clone, FromRow)]
+#[derive(Debug, Clone, FromRow, serde::Serialize)]
 pub struct ColorTagEntryRow {
     pub id: Uuid,
     pub share_id: Uuid,
