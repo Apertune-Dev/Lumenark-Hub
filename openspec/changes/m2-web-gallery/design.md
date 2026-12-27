@@ -50,7 +50,11 @@ Migrations are append-only per ADR-002/AGENTS.md; this change only adds files.
   covers the binary body, so uploads are integrity-protected end to end.
 - `RenditionStore` trait: `put(key, bytes)`, `get(key)`, `exists(key)`; filesystem
   implementation rooted at `HUB_DATA_DIR` (default `./var`), layout
-  `renditions/<collection_id>/<photo_id>.<format>` (ADR-010).
+  `renditions/<collection_id>/<photo_id>.<format>` (ADR-010). The trait is
+  object-safe (boxed futures) so the app can hold `Arc<dyn RenditionStore>` and
+  tests can substitute an in-memory store. Applied in slice 1: the trait and the
+  filesystem implementation live in the new `lumenark-hub-storage` crate; the
+  dependency direction extends to `app → api → identity → db → storage → core`.
 - Dimension validation (≤2048 px long edge) is checked client-side by the rendering
   app; Hub-side verification via the `image` crate is optional and requires a license
   review before use (task in tasks.md).
@@ -129,8 +133,11 @@ view. Verified with a checklist task before the change is archived.
 
 ## 10. Dependencies
 
-No new dependencies for storage (std/tokio filesystem). Candidates requiring license
-review before use: template engine (**maud** or **askama** — final pick at
+No new third-party dependencies for storage: the `lumenark-hub-storage` crate uses
+only already-approved workspace crates (tokio, thiserror, uuid). The db crate gains
+the sqlx `json` feature (serde_json integration for JSONB columns; both crates
+already approved and recorded in `docs/dependencies.md`). Candidates requiring
+license review before use: template engine (**maud** or **askama** — final pick at
 implementation), optional **image** crate for dimension validation. Each needs an
 entry in `docs/dependencies.md` verified against its published `.crate` manifest per
 `docs/licensing.md` before its task is checked off.

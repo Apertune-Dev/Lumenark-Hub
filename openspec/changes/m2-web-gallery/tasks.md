@@ -8,7 +8,7 @@ python unittests) must be green before each PR.
 
 ## Decisions and licenses
 
-- [ ] Owner approves this change; draft ADRs 009 (server-rendered templates) and 010
+- [x] Owner approves this change; draft ADRs 009 (server-rendered templates) and 010
   (filesystem rendition storage) flip to Accepted; OQ-2/OQ-3/OQ-6 notes in
   `docs/requirements.md` §7 and `docs/roadmap.md` are updated to Decided
 - [ ] License review for the chosen template engine (maud or askama) recorded in
@@ -18,9 +18,10 @@ python unittests) must be green before each PR.
 
 ## Data model and storage
 
-- [ ] Append-only migration `20261227000103_web_gallery.sql` (design §2 tables) +
+- [x] Append-only migration `20261227000103_web_gallery.sql` (design §2 tables) +
   sqlx queries + integration tests against real PostgreSQL
-- [ ] `RenditionStore` trait + filesystem implementation (`HUB_DATA_DIR`) + unit tests
+- [x] `RenditionStore` trait + filesystem implementation (`HUB_DATA_DIR`) + unit tests
+  (in the new `lumenark-hub-storage` crate)
 
 ## Signed owner API
 

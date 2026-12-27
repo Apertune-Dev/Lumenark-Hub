@@ -26,6 +26,7 @@ CRATE_ORDER = [
     "lumenark-hub-api",
     "lumenark-hub-identity",
     "lumenark-hub-db",
+    "lumenark-hub-storage",
     "lumenark-hub-core",
 ]
 
@@ -169,7 +170,7 @@ def check_dependency_direction(root):
             if order[dep] <= order[name]:
                 errors.append(
                     f"{name} depends on {dep}, violating the one-way direction "
-                    "app → api → identity → db → core (M1 design §1)"
+                    "app → api → identity → db → storage → core (M1 design §1, extended in M2)"
                 )
     return errors
 

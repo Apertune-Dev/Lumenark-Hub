@@ -3,6 +3,7 @@ resolver = "2"
 members = [
     "crates/lumenark-hub-core",
     "crates/lumenark-hub-db",
+    "crates/lumenark-hub-storage",
     "crates/lumenark-hub-identity",
     "crates/lumenark-hub-api",
     "crates/lumenark-hub-app",
@@ -16,14 +17,16 @@ rust-version = "1.85"
 license = "Apache-2.0"
 repository = "https://github.com/Apertune-Dev/Lumenark-Hub"
 
-# Dependency direction (M1 design §1): app → api → identity → db → core;
-# the dev-only cli may depend on core. A crate may only depend on crates
-# later in that chain. scripts/check_docs.py enforces this in CI.
+# Dependency direction (M1 design §1, extended with the storage crate in M2):
+# app → api → identity → db → storage → core; the dev-only cli may depend on
+# core. A crate may only depend on crates later in that chain.
+# scripts/check_docs.py enforces this in CI.
 [workspace.dependencies]
 # Hub crates (path dependencies between members; the one-way direction
-# app → api → identity → db → core is enforced by scripts/check_docs.py)
+# app → api → identity → db → storage → core is enforced by scripts/check_docs.py)
 lumenark-hub-core = { path = "crates/lumenark-hub-core" }
 lumenark-hub-db = { path = "crates/lumenark-hub-db" }
+lumenark-hub-storage = { path = "crates/lumenark-hub-storage" }
 lumenark-hub-identity = { path = "crates/lumenark-hub-identity" }
 lumenark-hub-api = { path = "crates/lumenark-hub-api" }
 
@@ -33,7 +36,7 @@ tokio = { version = "1", features = ["full"] }
 tracing = "0.1"
 
 # Database (feature set confirmed at first use, database slice)
-sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono"] }
+sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
 
 # Identity and signatures (APIs reviewed at first use, identity/API slices)
 ed25519-dalek = "3"

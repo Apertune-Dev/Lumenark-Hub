@@ -1,6 +1,6 @@
 # ADR-010: Renditions are uploaded pre-rendered and stored on the local filesystem
 
-- **Status:** Proposed (becomes Accepted when the M2 change is approved)
+- **Status:** Accepted (2026-12-27, with the M2 change approval)
 - **Deciders:** Project owner
 - **Date:** 2026-12-27
 - **Supersedes:** none (answers OQ-3)

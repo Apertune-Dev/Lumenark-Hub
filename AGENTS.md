@@ -45,13 +45,14 @@ If a spec or decision seems wrong, say so. Do not change the approach silently.
 |---|---|
 | Domain types and pure logic, no I/O | `lumenark-hub-core` |
 | SQL, migrations, queries | `lumenark-hub-db` |
+| Rendition file storage (trait + filesystem implementation) | `lumenark-hub-storage` |
 | Enrollment, pairing, recovery, signature verification | `lumenark-hub-identity` |
 | HTTP routes, middleware, error format | `lumenark-hub-api` |
 | Binary wiring and configuration | `lumenark-hub-app` |
 | Dev-only key generation and request signing | `lumenark-hub-cli` |
 
-Dependencies flow one way: `app → api → identity → db → core` (M1 design §1),
-enforced by `scripts/check_docs.py` in CI.
+Dependencies flow one way: `app → api → identity → db → storage → core` (M1 design §1,
+extended with the storage crate in M2), enforced by `scripts/check_docs.py` in CI.
 
 ## What to read
 
