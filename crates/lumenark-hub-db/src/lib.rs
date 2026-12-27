@@ -574,3 +574,38 @@ pub async fn revoke_share(conn: &mut PgConnection, share_id: Uuid) -> Result<boo
             .await?;
     Ok(result.rows_affected() > 0)
 }
+
+/// Find one share by id.
+pub async fn find_share(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+) -> Result<Option<ShareRow>, sqlx::Error> {
+    sqlx::query_as::<_, ShareRow>(
+        "SELECT id, collection_id, token_hash, tier, expires_at, revoked_at,
+                allow_location, metadata_visibility, created_at
+         FROM shares WHERE id = $1",
+    )
+    .bind(share_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List all shares owned by a user (across their collections), newest first.
+/// Token hashes are selected for completeness but must never be serialized
+/// by the API layer.
+pub async fn list_shares_for_owner(
+    conn: &mut PgConnection,
+    owner_user_id: Uuid,
+) -> Result<Vec<ShareRow>, sqlx::Error> {
+    sqlx::query_as::<_, ShareRow>(
+        "SELECT s.id, s.collection_id, s.token_hash, s.tier, s.expires_at, s.revoked_at,
+                s.allow_location, s.metadata_visibility, s.created_at
+         FROM shares s
+         JOIN collections c ON c.id = s.collection_id
+         WHERE c.owner_user_id = $1
+         ORDER BY s.created_at DESC, s.id",
+    )
+    .bind(owner_user_id)
+    .fetch_all(conn)
+    .await
+}

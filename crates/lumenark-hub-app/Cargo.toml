@@ -12,6 +12,7 @@ workspace = true
 [dependencies]
 lumenark-hub-api.workspace = true
 lumenark-hub-db.workspace = true
+lumenark-hub-storage.workspace = true
 axum.workspace = true
 tokio.workspace = true
 sqlx.workspace = true

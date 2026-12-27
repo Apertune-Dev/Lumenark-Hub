@@ -1,14 +1,18 @@
-//! Route definitions (design §2). Public routes: enroll, pair, recover,
-//! health. Authenticated routes (ed25519-v1 middleware): pairing-codes,
-//! keys, audit. Rate limiting wraps both groups (design §8).
+//! Route definitions (M1 design §2; M2 design §3–§4). Public routes:
+//! enroll, pair, recover, health. Authenticated routes (ed25519-v1
+//! middleware): pairing-codes, keys, audit, and the M2 owner endpoints
+//! (collections, photos, rendition upload, shares). Rate limiting wraps
+//! both groups (design §8).
 
-use axum::extract::{Path, State};
+use axum::extract::{Path, Query, State};
 use axum::http::StatusCode;
-use axum::routing::{delete, get, post};
+use axum::routing::{delete, get, post, put};
 use axum::{Extension, Json, Router};
+use chrono::{DateTime, Utc};
 use lumenark_hub_db as db;
 use lumenark_hub_identity as identity;
 use serde::{Deserialize, Serialize};
+use sqlx::PgConnection;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -58,7 +62,7 @@ pub struct KeyResponse {
     id: Uuid,
     label: String,
     algorithm: String,
-    created_at: chrono::DateTime<chrono::Utc>,
+    created_at: DateTime<Utc>,
     revoked: bool,
 }
 
@@ -74,6 +78,147 @@ fn decode_public_key(hex: &str) -> Result<Vec<u8>, ApiError> {
     lumenark_hub_core::from_hex(hex)
         .filter(|bytes| bytes.len() == 32)
         .ok_or_else(|| ApiError::bad_request("public_key must be 32 bytes, hex-encoded"))
+}
+
+// ---------------------------------------------------------------------------
+// M2 owner endpoints (design §3–§4)
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct CollectionRequest {
+    name: String,
+}
+
+#[derive(Serialize)]
+pub struct CollectionResponse {
+    id: Uuid,
+    name: String,
+    created_at: DateTime<Utc>,
+}
+
+fn empty_object() -> serde_json::Value {
+    serde_json::Value::Object(serde_json::Map::new())
+}
+
+#[derive(Deserialize)]
+pub struct PhotoRequest {
+    #[serde(default)]
+    title: String,
+    #[serde(default)]
+    caption: String,
+    capture_time: Option<DateTime<Utc>>,
+    #[serde(default = "empty_object")]
+    metadata: serde_json::Value,
+}
+
+#[derive(Serialize)]
+pub struct PhotoResponse {
+    id: Uuid,
+    collection_id: Uuid,
+    title: String,
+    caption: String,
+    capture_time: Option<DateTime<Utc>>,
+    metadata: serde_json::Value,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub struct RenditionQuery {
+    format: String,
+    /// Client-declared pixel dimensions (the Hub does not transcode, ADR-010).
+    width: u32,
+    height: u32,
+}
+
+#[derive(Serialize)]
+pub struct RenditionResponse {
+    photo_id: Uuid,
+    format: String,
+    width: i32,
+    height: i32,
+    byte_size: i64,
+    sha256: String,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Deserialize)]
+pub struct ShareRequest {
+    collection_id: Uuid,
+    tier: String,
+    /// RFC 3339 UTC timestamp; must be in the future (OQ-5: expiration is
+    /// mandatory until decided otherwise).
+    expires_at: DateTime<Utc>,
+    #[serde(default)]
+    allow_location: bool,
+    #[serde(default = "empty_object")]
+    metadata_visibility: serde_json::Value,
+}
+
+#[derive(Serialize)]
+pub struct ShareResponse {
+    id: Uuid,
+    collection_id: Uuid,
+    tier: String,
+    expires_at: DateTime<Utc>,
+    revoked: bool,
+    allow_location: bool,
+    metadata_visibility: serde_json::Value,
+    created_at: DateTime<Utc>,
+}
+
+#[derive(Serialize)]
+pub struct ShareCreatedResponse {
+    id: Uuid,
+    collection_id: Uuid,
+    tier: String,
+    expires_at: DateTime<Utc>,
+    allow_location: bool,
+    metadata_visibility: serde_json::Value,
+    created_at: DateTime<Utc>,
+    /// The share link; the token is shown only once (M2 design §4).
+    url: String,
+}
+
+fn not_found(what: &str) -> ApiError {
+    ApiError::new(
+        StatusCode::NOT_FOUND,
+        "not_found",
+        format!("{what} not found"),
+    )
+}
+
+/// The authenticated key's row (the auth middleware already verified it).
+async fn authed_key(conn: &mut PgConnection, key_id: Uuid) -> Result<db::DeviceKeyRow, ApiError> {
+    identity::require_active_key(conn, key_id)
+        .await
+        .map_err(ApiError::from)
+}
+
+/// Load a collection only if it belongs to `user_id`; foreign and missing
+/// collections are indistinguishable (404, no existence leak).
+async fn owned_collection(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    collection_id: Uuid,
+) -> Result<db::CollectionRow, ApiError> {
+    match db::find_collection(conn, collection_id).await? {
+        Some(collection) if collection.owner_user_id == user_id => Ok(collection),
+        _ => Err(not_found("collection")),
+    }
+}
+
+/// Serialize a share for the owner API. Never includes the token hash.
+fn share_response(row: &db::ShareRow) -> ShareResponse {
+    ShareResponse {
+        id: row.id,
+        collection_id: row.collection_id,
+        tier: row.tier.clone(),
+        expires_at: row.expires_at,
+        revoked: row.revoked_at.is_some(),
+        allow_location: row.allow_location,
+        metadata_visibility: row.metadata_visibility.clone(),
+        created_at: row.created_at,
+    }
 }
 
 pub fn router(state: AppState) -> Router {
@@ -92,6 +237,11 @@ pub fn router(state: AppState) -> Router {
         .route("/keys", get(list_keys))
         .route("/keys/{id}", delete(revoke_key))
         .route("/audit", get(list_audit))
+        .route("/collections", post(create_collection))
+        .route("/collections/{id}/photos", post(create_photo))
+        .route("/photos/{id}/rendition", put(upload_rendition))
+        .route("/shares", post(create_share).get(list_shares))
+        .route("/shares/{id}", delete(revoke_share))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -196,4 +346,232 @@ async fn list_audit(
     identity::require_active_key(&mut conn, key_id).await?;
     let rows = db::list_audit(&mut conn, 100).await?;
     Ok(Json(rows))
+}
+
+async fn create_collection(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Json(req): Json<CollectionRequest>,
+) -> Result<(StatusCode, Json<CollectionResponse>), ApiError> {
+    let name = req.name.trim();
+    if name.is_empty() || name.chars().count() > 200 {
+        return Err(ApiError::bad_request("name must be 1-200 characters"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let id = db::create_collection(&mut conn, key.user_id, name).await?;
+    db::record_audit(&mut conn, Some(key_id), "collection.create", Some(id)).await?;
+    let row = db::find_collection(&mut conn, id)
+        .await?
+        .ok_or_else(|| ApiError::internal("collection vanished after insert"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(CollectionResponse {
+            id: row.id,
+            name: row.name,
+            created_at: row.created_at,
+        }),
+    ))
+}
+
+async fn create_photo(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(collection_id): Path<Uuid>,
+    Json(req): Json<PhotoRequest>,
+) -> Result<(StatusCode, Json<PhotoResponse>), ApiError> {
+    let title = req.title.trim();
+    let caption = req.caption.trim();
+    if title.chars().count() > 500 || caption.chars().count() > 5000 {
+        return Err(ApiError::bad_request(
+            "title up to 500 and caption up to 5000 characters",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    owned_collection(&mut conn, key.user_id, collection_id).await?;
+    let id = db::create_photo(
+        &mut conn,
+        collection_id,
+        title,
+        caption,
+        req.capture_time,
+        &req.metadata,
+    )
+    .await?;
+    db::record_audit(&mut conn, Some(key_id), "photo.create", Some(id)).await?;
+    let row = db::find_photo(&mut conn, id)
+        .await?
+        .ok_or_else(|| ApiError::internal("photo vanished after insert"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(PhotoResponse {
+            id: row.id,
+            collection_id: row.collection_id,
+            title: row.title,
+            caption: row.caption,
+            capture_time: row.capture_time,
+            metadata: row.metadata,
+            created_at: row.created_at,
+        }),
+    ))
+}
+
+async fn upload_rendition(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(photo_id): Path<Uuid>,
+    Query(query): Query<RenditionQuery>,
+    body: axum::body::Bytes,
+) -> Result<Json<RenditionResponse>, ApiError> {
+    let format = match query.format.as_str() {
+        "jpeg" | "webp" => query.format.as_str(),
+        _ => return Err(ApiError::bad_request("format must be jpeg or webp")),
+    };
+    if query.width == 0 || query.width > 10_000 || query.height == 0 || query.height > 10_000 {
+        return Err(ApiError::bad_request(
+            "width/height must be 1-10000 (client-declared)",
+        ));
+    }
+    if body.is_empty() {
+        return Err(ApiError::bad_request("empty rendition body"));
+    }
+    if body.len() > state.max_rendition_bytes {
+        return Err(ApiError::new(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "too_large",
+            format!(
+                "rendition exceeds the {} byte limit",
+                state.max_rendition_bytes
+            ),
+        ));
+    }
+    let sniffed = lumenark_hub_core::sniff_image_format(&body)
+        .ok_or_else(|| ApiError::bad_request("unrecognized image bytes (expected JPEG or WebP)"))?;
+    if sniffed != format {
+        return Err(ApiError::bad_request(format!(
+            "body looks like {sniffed}, not {format}"
+        )));
+    }
+
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let photo = db::find_photo(&mut conn, photo_id)
+        .await?
+        .ok_or_else(|| not_found("photo"))?;
+    owned_collection(&mut conn, key.user_id, photo.collection_id).await?;
+
+    let sha256 = lumenark_hub_core::to_hex(&lumenark_hub_core::sha256_bytes(&body));
+    let storage_key = lumenark_hub_storage::rendition_key(photo.collection_id, photo_id, format);
+    state.store.put(&storage_key, &body).await.map_err(|err| {
+        eprintln!("lumenark-hub: storage error: {err}");
+        ApiError::internal("storage error")
+    })?;
+    db::upsert_rendition(
+        &mut conn,
+        photo_id,
+        format,
+        query.width as i32,
+        query.height as i32,
+        body.len() as i64,
+        &sha256,
+        &storage_key,
+    )
+    .await?;
+    db::record_audit(&mut conn, Some(key_id), "rendition.upload", Some(photo_id)).await?;
+
+    let row = db::find_rendition(&mut conn, photo_id, format)
+        .await?
+        .ok_or_else(|| ApiError::internal("rendition vanished after upsert"))?;
+    Ok(Json(RenditionResponse {
+        photo_id: row.photo_id,
+        format: row.format,
+        width: row.width,
+        height: row.height,
+        byte_size: row.byte_size,
+        sha256: row.sha256,
+        created_at: row.created_at,
+    }))
+}
+
+async fn create_share(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Json(req): Json<ShareRequest>,
+) -> Result<(StatusCode, Json<ShareCreatedResponse>), ApiError> {
+    if !matches!(req.tier.as_str(), "read" | "comment" | "comment+rate") {
+        return Err(ApiError::bad_request(
+            "tier must be read, comment, or comment+rate",
+        ));
+    }
+    if req.expires_at <= Utc::now() {
+        return Err(ApiError::bad_request(
+            "expires_at must be in the future (UTC)",
+        ));
+    }
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    owned_collection(&mut conn, key.user_id, req.collection_id).await?;
+
+    // 256-bit random token, Crockford-encoded for transcription; only its
+    // SHA-256 hash is stored (M2 design §4).
+    let mut token_bytes = [0u8; 32];
+    rand::fill(&mut token_bytes);
+    let token = lumenark_hub_core::crockford::encode(&token_bytes);
+    let token_hash = lumenark_hub_core::sha256_bytes(token.as_bytes());
+
+    let id = db::create_share(
+        &mut conn,
+        req.collection_id,
+        &token_hash,
+        &req.tier,
+        req.expires_at,
+        req.allow_location,
+        &req.metadata_visibility,
+    )
+    .await?;
+    db::record_audit(&mut conn, Some(key_id), "share.create", Some(id)).await?;
+    let row = db::find_share(&mut conn, id)
+        .await?
+        .ok_or_else(|| ApiError::internal("share vanished after insert"))?;
+    Ok((
+        StatusCode::CREATED,
+        Json(ShareCreatedResponse {
+            id: row.id,
+            collection_id: row.collection_id,
+            tier: row.tier,
+            expires_at: row.expires_at,
+            allow_location: row.allow_location,
+            metadata_visibility: row.metadata_visibility,
+            created_at: row.created_at,
+            url: format!("/s/{token}"),
+        }),
+    ))
+}
+
+async fn list_shares(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+) -> Result<Json<Vec<ShareResponse>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let rows = db::list_shares_for_owner(&mut conn, key.user_id).await?;
+    Ok(Json(rows.iter().map(share_response).collect()))
+}
+
+async fn revoke_share(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(share_id): Path<Uuid>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let share = db::find_share(&mut conn, share_id)
+        .await?
+        .ok_or_else(|| not_found("share"))?;
+    owned_collection(&mut conn, key.user_id, share.collection_id).await?;
+    if db::revoke_share(&mut conn, share_id).await? {
+        db::record_audit(&mut conn, Some(key_id), "share.revoke", Some(share_id)).await?;
+    }
+    Ok(StatusCode::NO_CONTENT)
 }

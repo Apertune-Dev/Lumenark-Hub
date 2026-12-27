@@ -15,7 +15,7 @@ use uuid::Uuid;
 /// Boxed future used by [`RenditionStore`] so the trait stays object-safe:
 /// the application can hold `Arc<dyn RenditionStore>` and tests can
 /// substitute an in-memory implementation.
-type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
 
 /// Error type for storage operations.
 #[derive(Debug, thiserror::Error)]

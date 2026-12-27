@@ -154,3 +154,38 @@ mod tests {
         assert_eq!(lines[5], body_hash_hex(b""));
     }
 }
+
+/// Sniff an image format from magic bytes (M2 design §3): JPEG starts with
+/// `FF D8 FF`; WebP is `RIFF....WEBP`. Returns "jpeg", "webp", or None.
+/// Pure logic; the API layer uses it to validate rendition uploads.
+pub fn sniff_image_format(bytes: &[u8]) -> Option<&'static str> {
+    if bytes.len() >= 3 && bytes[0] == 0xFF && bytes[1] == 0xD8 && bytes[2] == 0xFF {
+        return Some("jpeg");
+    }
+    if bytes.len() >= 12 && &bytes[0..4] == b"RIFF" && &bytes[8..12] == b"WEBP" {
+        return Some("webp");
+    }
+    None
+}
+
+#[cfg(test)]
+mod sniff_tests {
+    use super::sniff_image_format;
+
+    #[test]
+    fn sniffs_jpeg_and_webp_magic() {
+        assert_eq!(sniff_image_format(&[0xFF, 0xD8, 0xFF, 0xE0]), Some("jpeg"));
+        let mut webp = b"RIFF".to_vec();
+        webp.extend_from_slice(&[0, 0, 0, 0]);
+        webp.extend_from_slice(b"WEBPpayload");
+        assert_eq!(sniff_image_format(&webp), Some("webp"));
+    }
+
+    #[test]
+    fn rejects_non_images_and_truncated_input() {
+        assert_eq!(sniff_image_format(b"not an image"), None);
+        assert_eq!(sniff_image_format(&[0xFF, 0xD8]), None);
+        assert_eq!(sniff_image_format(b"RIFF"), None);
+        assert_eq!(sniff_image_format(b""), None);
+    }
+}

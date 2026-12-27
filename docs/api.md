@@ -80,3 +80,34 @@ curl -s http://127.0.0.1:8080/api/v1/keys \
   -H 'x-lumenark-nonce: <nonce>' -H 'x-lumenark-alg: ed25519-v1' \
   -H 'x-lumenark-signature: <base64>'
 ```
+
+## M2 owner endpoints (collections, photos, renditions, shares)
+
+All signed (ed25519-v1) like the M1 endpoints above. **Sign the path without
+the query string** — the canonical string covers method + path + timestamp +
+nonce + body hash; query parameters are validated server-side but not signed
+(a known property, see the M2 design implementation notes).
+
+| Method & path | Purpose |
+|---|---|
+| `POST /api/v1/collections` | Create a collection `{"name": "..."}` → 201 |
+| `POST /api/v1/collections/{id}/photos` | Add photo metadata `{"title","caption","capture_time","metadata"}` → 201 |
+| `PUT /api/v1/photos/{id}/rendition?format=webp&width=2048&height=1365` | Upload rendition bytes (raw body) → rendition JSON |
+| `POST /api/v1/shares` | Create a share `{"collection_id","tier","expires_at","allow_location","metadata_visibility"}` → 201 with `url` (token shown once) |
+| `GET /api/v1/shares` | List own shares (never includes tokens or token hashes) |
+| `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
+
+Rendition uploads carry raw image bytes as the request body. `format` must be
+`jpeg` or `webp` and must match the sniffed magic bytes; the size limit is
+`HUB_MAX_RENDITION_BYTES` (default 10 MiB, exceeded → `413 too_large`).
+`width`/`height` are client-declared (the Lumenark app renders renditions;
+the Hub does not transcode — ADR-010). Missing and foreign resources both
+return `404 not_found` (no existence leak).
+
+Share tokens are 256-bit random, Crockford-encoded (52 characters); only
+their SHA-256 hash is stored, and the link `/s/<token>` is shown once in the
+create response. `tier` is `read`, `comment`, or `comment+rate`;
+`expires_at` is an RFC 3339 UTC timestamp and must be in the future
+(expiration is mandatory until OQ-5 is decided). Owner actions
+(`collection.create`, `photo.create`, `rendition.upload`, `share.create`,
+`share.revoke`) are written to the audit log.
