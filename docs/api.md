@@ -5,51 +5,42 @@ Base URL: `http://127.0.0.1:8080/api/v1` (default bind; override with
 `{"error": {"code": "...", "message": "..."}}` with a stable machine-readable
 `code`. Internal errors are logged server-side with their cause.
 
-## Authentication (ed25519-v1)
+## Authentication (bearer API key, ADR-012)
 
-Authenticated endpoints require five headers, signed per design §4:
+Authenticated endpoints require one header:
 
 | Header | Meaning |
 |---|---|
-| `X-Lumenark-Key-Id` | UUID of the `device_keys` row |
-| `X-Lumenark-Timestamp` | Unix seconds; must be within ±300 s of server time |
-| `X-Lumenark-Nonce` | Random value, unique per key (replay protection) |
-| `X-Lumenark-Alg` | `ed25519-v1` (the only supported algorithm) |
-| `X-Lumenark-Signature` | Base64 ed25519 signature over the canonical string |
+| `Authorization` | `Bearer <api_key>` — the client-generated API key (64 hex chars = 32 random bytes) |
 
-Canonical string (UTF-8, `\n`-separated, six lines):
+The Lumenark client generates the API key on first run (32 random bytes,
+rendered as 64 lowercase hex characters) and stores it in the device's local
+secure storage. The Hub stores only the **SHA-256 hash** of the key (the same
+pattern as share tokens); plaintext keys are never logged or persisted. The
+`Bearer` scheme is matched case-insensitively (RFC 7235). Missing, malformed,
+unknown, or revoked keys are rejected with `401`.
 
-```text
-ed25519-v1
-<METHOD>
-<PATH>
-<TIMESTAMP>
-<NONCE>
-<SHA256-HEX of the raw request body>
-```
-
-`PATH` is the original request path including the `/api/v1` prefix (before
-router nesting strips it). The private key never leaves the client; the Hub
-stores public keys only. Revoked keys and replayed nonces are rejected with
-`401`.
+**TLS:** a bearer key is replayable by anyone who intercepts it, so
+non-localhost connections must be TLS-secured (platform spec; reverse-proxy
+guides arrive with M6). Localhost development may use plain HTTP.
 
 ## Endpoints
 
 | Method & path | Auth | Purpose |
 |---|---|---|
 | `POST /enroll` | none (first run only) | Create the owner; returns a one-time recovery code + lockout warning |
-| `POST /pairing-codes` | signed | Create a single-use pairing code (10 min expiry, max 5 attempts) |
+| `POST /pairing-codes` | bearer | Create a single-use pairing code (10 min expiry, max 5 attempts) |
 | `POST /pair` | none (redeems code) | Register an additional device key for the same user |
-| `GET /keys` | signed | List the user's device keys |
-| `DELETE /keys/{id}` | signed | Revoke a key, effective immediately |
+| `GET /keys` | bearer | List the user's device keys |
+| `DELETE /keys/{id}` | bearer | Revoke a key, effective immediately |
 | `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key |
-| `GET /audit` | signed | List the 100 most recent audit entries |
+| `GET /audit` | bearer | List the 100 most recent audit entries |
 | `GET /health` | none | Liveness probe (`ok`) |
 
-Request bodies: `enroll`/`pair`/`recover` take `{"public_key": "<64 hex
-chars>", "label": "..."}`; `pair`/`recover` also take `"code"`. Pairing codes
-are 20 Crockford-base32 characters, recovery codes 26; only their SHA-256
-hashes are stored.
+Request bodies: `enroll`/`pair`/`recover` take `{"api_key": "<64 hex
+chars>", "label": "..."}` (the client-generated key); `pair`/`recover` also
+take `"code"`. Pairing codes are 20 Crockford-base32 characters, recovery
+codes 26; only their SHA-256 hashes are stored, like API keys.
 
 Rate limit: 10 requests/minute per client IP on all routes (override with
 `HUB_RATE_LIMIT_PER_MIN`); exceeded requests get `429 rate_limited`.
@@ -63,30 +54,23 @@ podman run -d --name lumenark-hub-pg -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=h
 HUB_DATABASE_URL=postgres://hub:hub@localhost:55432/lumenark_hub \
   cargo run -p lumenark-hub-app
 
-# Generate a dev keypair (never for production):
+# Generate a dev API key (never for production) — prints api_key=<64 hex>:
 cargo run -p lumenark-hub-cli -- keygen
 
 # Enroll (public, first run only) — save the recovery_code from the response!
 curl -s -X POST http://127.0.0.1:8080/api/v1/enroll \
   -H 'content-type: application/json' \
-  -d '{"public_key":"<public_key_hex>","label":"my-laptop"}'
+  -d '{"api_key":"<api_key>","label":"my-laptop"}'
 
-# Sign a request and call an authenticated endpoint — pass the printed
-# x-lumenark-* lines as curl -H headers:
-cargo run -p lumenark-hub-cli -- sign --key <secret_key_hex> --key-id <key_id> \
-  --method GET --path /api/v1/keys
+# Call an authenticated endpoint with the bearer header:
 curl -s http://127.0.0.1:8080/api/v1/keys \
-  -H 'x-lumenark-key-id: <key_id>' -H 'x-lumenark-timestamp: <ts>' \
-  -H 'x-lumenark-nonce: <nonce>' -H 'x-lumenark-alg: ed25519-v1' \
-  -H 'x-lumenark-signature: <base64>'
+  -H "Authorization: Bearer <api_key>"
 ```
 
 ## M2 owner endpoints (collections, photos, renditions, shares)
 
-All signed (ed25519-v1) like the M1 endpoints above. **Sign the path without
-the query string** — the canonical string covers method + path + timestamp +
-nonce + body hash; query parameters are validated server-side but not signed
-(a known property, see the M2 design implementation notes).
+All authenticated with the bearer API key like the M1 endpoints above
+(`Authorization: Bearer <api_key>`).
 
 | Method & path | Purpose |
 |---|---|
@@ -101,9 +85,8 @@ nonce + body hash; query parameters are validated server-side but not signed
 | `PATCH /api/v1/contributions/{kind}/{id}` | Hide/unhide one contribution `{"hidden": bool}`, `kind` ∈ `comments\|ratings\|color_tags` (M3; comments map to the tombstone column) → `{"id","kind","hidden"}` |
 | `DELETE /api/v1/photos/{id}` | Soft-remove a photo (M3; idempotent) → 204; the gallery then 404s it everywhere |
 
-Rendition uploads carry raw image bytes as the request body; sign them with
-`lumenark-hub-cli sign --body-file <path>` (binary-safe — `--body` cannot carry
-non-UTF-8 bytes through argv). `format` must be
+Rendition uploads carry raw image bytes as the request body — send them with
+`curl --data-binary @file` (binary-safe) plus the bearer header. `format` must be
 `jpeg` or `webp` and must match the sniffed magic bytes; the size limit is
 `HUB_MAX_RENDITION_BYTES` (default 10 MiB, exceeded → `413 too_large`).
 `width`/`height` are client-declared (the Lumenark app renders renditions;

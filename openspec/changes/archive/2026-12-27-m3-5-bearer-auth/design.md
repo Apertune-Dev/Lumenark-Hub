@@ -199,3 +199,14 @@ design of record.
   and base64 removed from the workspace, the CLI crate (also chrono), the api
   dev-dependencies, and the identity crate (latter two in slice 2);
   docs/dependencies.md gained a "Removed" section recording both with reasons.
+- **Slice 4 (finale).** `docs/api.md` authentication section rewritten for the
+  bearer model (single `Authorization: Bearer` header, 64-hex key format,
+  hash-only storage, TLS note); endpoint table auth column, request bodies,
+  "Trying it locally" (CLI `keygen` + plain curl), M2 intro, and rendition
+  upload notes updated — no signing references remain. The live smoke test
+  was converted from CLI-signed requests to `Authorization: Bearer` curl calls
+  and passed end to end against the real binary (enroll with `api_key`, owner
+  CRUD, rendition upload via `--data-binary`, share, guest cookie flow, tier
+  enforcement, moderation, photo removal, audit trail). The change is archived
+  to `openspec/changes/archive/2026-12-27-m3-5-bearer-auth/`; the roadmap M3.5
+  row is set to Done and the README status updated.
