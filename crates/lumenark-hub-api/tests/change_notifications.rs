@@ -215,8 +215,8 @@ async fn removed_collaborator_stops_receiving_hints(pool: PgPool) {
         }
     );
 
-    // Owner removes the guest, then pushes: the hint is not forwarded
-    // (membership re-checked at send time, design §3).
+    // Owner removes the guest: H5 sends a `membership` hint to the
+    // affected user so their client learns access ended.
     let response = owner
         .authed(
             "DELETE",
@@ -225,6 +225,15 @@ async fn removed_collaborator_stops_receiving_hints(pool: PgPool) {
         )
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
+    assert_eq!(
+        next_hint(&mut guest_rx).await,
+        StreamMsg::Membership {
+            project_id: project
+        }
+    );
+
+    // Then the owner pushes: the change hint is not forwarded (membership
+    // re-checked at send time, design §3).
     let record = Uuid::new_v4();
     push_ok(
         &owner,

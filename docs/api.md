@@ -37,7 +37,8 @@ crosses the network unencrypted. Localhost development may use plain HTTP.
 | `POST /pair` | none (redeems code) | Register an additional device key for the same user |
 | `GET /keys` | bearer | List the user's device keys |
 | `DELETE /keys/{id}` | bearer | Revoke a key, effective immediately |
-| `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key |
+| `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key; the response also carries a **new** recovery code (the redeemed one is used up), shown once with a lockout warning (desktop-client-support H7) |
+| `POST /recovery-code` | bearer, **Hub owner only** | Replace the active recovery code; returns the new code once, with the lockout warning. The old code stops working immediately. Audit: `recovery.rotated` (the code itself is never logged) (desktop-client-support H7) |
 | `POST /projects/invitations/join` | none (redeems invite code) | Join a project as a **new identity**: `{"code","api_key","label","display_name"}` → `{"key_id","project_id"}`; creates the user, key, and membership in one transaction (desktop-client-support H1). Invalid/expired/used/limit codes → `403 invalid_code`; an already-registered key → `400` |
 | `GET /audit` | bearer, **Hub owner only** | List the 100 most recent audit entries; non-owner keys get `403 forbidden` |
 | `GET /health` | none | Liveness probe (`ok`) |
@@ -109,6 +110,11 @@ Rendition uploads carry raw image bytes as the request body — send them with
 the Hub does not transcode — ADR-010). Missing and foreign resources both
 return `404 not_found` (no existence leak).
 
+**One format per photo (desktop-client-support H6).** Uploading a rendition
+removes the *other* format of that photo (row deleted in the same transaction;
+the replaced file is deleted best effort after commit), so an old WebP can
+never hide a newly uploaded JPEG in the gallery — and vice versa.
+
 Share tokens are 256-bit random, Crockford-encoded (52 characters); only
 their SHA-256 hash is stored, and the link `/s/<token>` is shown once in the
 create response. `tier` is `read`, `comment`, or `comment+rate`;
@@ -143,7 +149,16 @@ run behind share resolution: unknown or revoked tokens get `404 not_found`
 |---|---|
 | `GET /s/{token}` | Grid view (HTML): photos with renditions, paginated (`?page=`, `HUB_GALLERY_PAGE_SIZE` default 100), lazy-loaded images |
 | `GET /s/{token}/photos/{photo_id}` | Detail view (HTML): rendition, visible metadata, comment thread oldest first |
-| `GET /s/{token}/renditions/{photo_id}.{format}` | Rendition bytes (`image/jpeg` / `image/webp`) with `Cache-Control: public, max-age=31536000, immutable` and `ETag` (SHA-256); `If-None-Match` returns `304` |
+| `GET /s/{token}/renditions/{photo_id}.{format}` | Rendition bytes (`image/jpeg` / `image/webp`) with `ETag` (SHA-256); `If-None-Match` returns `304`. Cache policy versioned by content — see below |
+
+**Rendition cache versioning (desktop-client-support H6).** Gallery pages
+link renditions as `/s/{token}/renditions/{photo_id}.{format}?v=<first 16
+hex digits of the sha256>`. Only requests whose `v` matches the *current*
+content hash get `Cache-Control: public, max-age=31536000, immutable`;
+any other request — a stale `v`, or none at all — gets `Cache-Control:
+no-cache` and still returns `200` with the current bytes. Old links
+therefore keep working after a picture is replaced and pick up the new
+image on their next load instead of showing a year-old cached copy.
 
 Photos outside the share's collection return `404` through any gallery
 route. Metadata rendering applies the share's `metadata_visibility.fields`
@@ -334,7 +349,11 @@ pending or never-downloaded ready requests older than
 bounding Hub disk usage. Client-side cache-TTL enforcement (OQ-8b) is
 Lumenark-app scope; project entries stay re-fetchable after TTL expiry
 (OQ-8d) — a new request for the same `record_id` is always accepted from a
-member.
+member. The **first upload wins**: a second upload while not pending gets
+`409 not_pending`. Open event streams are hinted on creation
+(`file_requested`, to edit-role members except the requester) and
+fulfillment (`file_ready`, to the requester only) — see
+[Change notifications](#change-notifications-sse-hint-channel) (H5).
 
 ## M5 conflict resolution
 
@@ -385,13 +404,14 @@ attribution, not enforcement — approved open point 3).
 ## Change notifications (SSE hint channel)
 
 `GET /api/v1/events` opens a **Server-Sent Events** stream on which the Hub
-sends **hints** that a project's change log grew — so a client can pull
-immediately instead of waiting for its next scheduled sync. Added by the
-change-notifications change; additive per [versioning.md](versioning.md).
+sends **hints** that something changed — so a client can pull immediately
+instead of waiting for its next scheduled sync. Added by the
+change-notifications change; extended with per-audience event kinds by
+desktop-client-support H5; additive per [versioning.md](versioning.md).
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| `GET /api/v1/events` | bearer | Long-lived SSE stream, one multiplexed stream per API key, carrying hints only for projects the key collaborates on |
+| `GET /api/v1/events` | bearer | Long-lived SSE stream, one multiplexed stream per API key, carrying content-free hints (change-log growth, file requests, membership changes, share feedback) for the audiences described below |
 
 **Hints, not data.** Events carry the project id and a sequence number —
 never change payloads. The client responds by pulling
@@ -409,6 +429,18 @@ data: {"project_id":"<uuid>","seq":<n>}
 
 event: changes
 data: {"project_id":"<uuid>","seq":<n>}
+
+event: file_requested
+data: {"project_id":"<uuid>","request_id":"<uuid>"}
+
+event: file_ready
+data: {"project_id":"<uuid>","request_id":"<uuid>"}
+
+event: membership
+data: {"project_id":"<uuid>"}
+
+event: feedback
+data: {"share_id":"<uuid>"}
 ```
 
 - `head` — sent once per joined project right after the stream opens: the
@@ -418,12 +450,31 @@ data: {"project_id":"<uuid>","seq":<n>}
   gains a project (within one heartbeat interval).
 - `changes` — sent when a change record is appended to a project's log
   (push, project-deletion tombstone); `seq` is the new head.
+- `file_requested` (H5) — a member created a file request. Audience:
+  project members with the **edit** role (the owner counts), **except the
+  requester's own user**, so a holder of the file knows someone needs it.
+- `file_ready` (H5) — a file request was fulfilled. Audience: **only the
+  requester's user**, so their client can download.
+- `membership` (H5) — the user's own membership in a project was added,
+  removed, left, or changed role. Audience: **only the affected user** —
+  this is the hint that tells a client its access changed (the
+  authoritative answer remains the API: `403 membership_ended` after
+  removal, per H8).
+- `feedback` (H5) — a guest contributed to a share (comment, rating,
+  color tag, comment edit). Audience: **only the share owner's user**.
 - Heartbeat — SSE comment lines (`: ping`) about every 20 seconds keep
   proxies and NAT state tables from dropping idle streams.
 
-**Authorization.** The stream uses the same bearer auth as REST; hints are
-sent only for projects the key currently collaborates on (membership
-re-checked at send time, so removals take effect immediately). A
+All hints are **content-free**: ids only, never payloads. Audiences are
+per **user**, not per key, so all of a user's open streams (any of their
+devices) receive their hints; membership and roles are re-checked at send
+time, so removals and downgrades take effect immediately.
+
+**Authorization.** The stream uses the same bearer auth as REST; every
+hint is filtered by its audience (above) at send time — project hints only
+go to users who currently collaborate on that project (membership
+re-checked, so removals take effect immediately), and user-targeted hints
+(`file_ready`, `membership`, `feedback`) only to the affected user. A
 non-collaborator never receives hints — or project ids — for projects it
 cannot sync. Opening and closing a stream is audit-logged
 (`events.connect` / `events.disconnect`).

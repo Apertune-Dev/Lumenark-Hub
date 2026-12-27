@@ -208,10 +208,18 @@ async fn detail(
     ))
 }
 
+/// Query parameters of `GET /s/{token}/renditions/{file}` (H6): `v` is the
+/// content version embedded in gallery links.
+#[derive(Deserialize)]
+struct RenditionVersionQuery {
+    v: Option<String>,
+}
+
 async fn serve_rendition(
     State(state): State<AppState>,
     Extension(ctx): Extension<GalleryShare>,
     Path((_, file)): Path<(String, String)>,
+    Query(params): Query<RenditionVersionQuery>,
     headers: HeaderMap,
 ) -> Result<Response, ApiError> {
     let (photo_id_str, format) = file
@@ -230,6 +238,15 @@ async fn serve_rendition(
         .await?
         .ok_or_else(|| not_found("rendition"))?;
 
+    // H6: rendition URLs carry `?v=<first 16 hex of the sha256>`. Only the
+    // current value gets the year-long immutable cache; anything else
+    // (including no `v` at all) gets `no-cache`, so links embedded before a
+    // replacement still work and pick up the new picture.
+    let cache_control = match params.v.as_deref() {
+        Some(v) if v == &rendition.sha256[..16] => "public, max-age=31536000, immutable",
+        _ => "no-cache",
+    };
+
     let etag = format!("\"{}\"", rendition.sha256);
     let not_modified = headers
         .get(header::IF_NONE_MATCH)
@@ -239,6 +256,7 @@ async fn serve_rendition(
     if not_modified {
         return Response::builder()
             .status(StatusCode::NOT_MODIFIED)
+            .header(header::CACHE_CONTROL, cache_control)
             .header(header::ETAG, &etag)
             .body(Body::empty())
             .map_err(|_| ApiError::internal("response build failed"));
@@ -261,7 +279,7 @@ async fn serve_rendition(
     Response::builder()
         .status(StatusCode::OK)
         .header(header::CONTENT_TYPE, content_type)
-        .header(header::CACHE_CONTROL, "public, max-age=31536000, immutable")
+        .header(header::CACHE_CONTROL, cache_control)
         .header(header::ETAG, &etag)
         .body(Body::from(bytes))
         .map_err(|_| ApiError::internal("response build failed"))
@@ -327,7 +345,7 @@ fn grid_page(
                     @for (index, photo) in photos.iter().enumerate() {
                         li {
                             a href=(format!("/s/{token}/photos/{}", photo.id)) {
-                                img src=(format!("/s/{token}/renditions/{}.{}", photo.id, photo.format))
+                                img src=(format!("/s/{token}/renditions/{}.{}?v={}", photo.id, photo.format, &photo.sha256[..16]))
                                     alt=(alt_text(photo, index, total))
                                     loading="lazy"
                                     width=(photo.width)
@@ -392,7 +410,7 @@ fn detail_page(
             main.detail {
                 p { a href=(format!("/s/{token}")) { "← Back to gallery" } }
                 h1 { (title) }
-                img src=(format!("/s/{token}/renditions/{}.{}", photo.id, rendition.format))
+                img src=(format!("/s/{token}/renditions/{}.{}?v={}", photo.id, rendition.format, &rendition.sha256[..16]))
                     alt=(alt_text_photo(photo))
                     width=(rendition.width)
                     height=(rendition.height);
@@ -609,6 +627,21 @@ where
     }
 }
 
+/// H5: hint the share owner's user that a guest contributed to the share.
+/// The hint carries no content; the owner's client pulls the authoritative
+/// contribution list. Best effort: a lookup failure just skips the hint.
+async fn publish_feedback(state: &AppState, conn: &mut PgConnection, ctx: &GalleryShare) {
+    if let Ok(Some(collection)) = db::find_collection(conn, ctx.share.collection_id).await {
+        crate::events::publish(
+            state,
+            crate::events::EventHint::Feedback {
+                share_id: ctx.share.id,
+                owner_user_id: collection.owner_user_id,
+            },
+        );
+    }
+}
+
 async fn add_comment(
     State(state): State<AppState>,
     Extension(ctx): Extension<GalleryShare>,
@@ -635,6 +668,7 @@ async fn add_comment(
     )
     .await?;
     db::record_audit(&mut conn, None, "comment.add", Some(id)).await?;
+    publish_feedback(&state, &mut conn, &ctx).await;
     let response = contribution_response(
         &ctx,
         &headers,
@@ -669,6 +703,7 @@ async fn add_rating(
     )
     .await?;
     db::record_audit(&mut conn, None, "rating.set", Some(photo_id)).await?;
+    publish_feedback(&state, &mut conn, &ctx).await;
     let response = contribution_response(
         &ctx,
         &headers,
@@ -707,6 +742,7 @@ async fn add_color_tag(
     )
     .await?;
     db::record_audit(&mut conn, None, "color_tag.set", Some(photo_id)).await?;
+    publish_feedback(&state, &mut conn, &ctx).await;
     let response = contribution_response(
         &ctx,
         &headers,
@@ -990,6 +1026,7 @@ async fn edit_comment(
         return Err(not_found("comment"));
     }
     db::record_audit(&mut conn, None, "comment.edit", Some(comment_id)).await?;
+    publish_feedback(&state, &mut conn, &ctx).await;
     let revision = db::find_comment(&mut conn, comment_id)
         .await?
         .map(|c| c.revision)
