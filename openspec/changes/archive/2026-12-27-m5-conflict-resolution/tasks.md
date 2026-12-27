@@ -43,20 +43,20 @@ same slice — do not split the push-marker behavior from its test migration.
 
 ## Slice 3 — Journey, smoke, docs & archive
 
-- [ ] Journey test extension (or new `m5_resolution.rs`): two-client conflict →
+- [x] Journey test extension (or new `m5_resolution.rs`): two-client conflict →
   marked re-push (overwrite) → other client pulls the winning version with the
   resolution marker; report-endpoint flows for `load_from_server` and
   `stay_out_of_sync`; re-presentation: re-pushing the deferred change without a
   marker still conflicts (stateless recomputation)
-- [ ] Smoke script extended with the M5 flow (conflict → overwrite resolution →
+- [x] Smoke script extended with the M5 flow (conflict → overwrite resolution →
   propagation; outcome reports; project audit view) and run green against the real
   binary
-- [ ] `docs/api.md`: M5 section (resolution marker on push, report endpoint, project
+- [x] `docs/api.md`: M5 section (resolution marker on push, report endpoint, project
   audit view, audit actions)
-- [ ] `docs/roadmap.md`: M5 row → Done (on merge)
-- [ ] Archive the change: `git mv openspec/changes/m5-conflict-resolution
+- [x] `docs/roadmap.md`: M5 row → Done (on merge)
+- [x] Archive the change: `git mv openspec/changes/m5-conflict-resolution
   openspec/changes/archive/<date>-m5-conflict-resolution/` + update links
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Deferred (explicitly not M5)
 
