@@ -7,8 +7,10 @@ OpenSpec workflow (propose → apply → archive). The first four OpenSpec chang
 server & identity, M2 web gallery, M3 sharing, M3.5 bearer API key auth) are complete
 and archived — see the milestone table. M3.5 (bearer API key auth, ADR-012)
 is complete and archived — the shipped request-signing mechanism was replaced
-before M4 builds on it. M4 (collaboration & sync) is planned — see the
-milestone table and the open decisions below (OQ-1, OQ-8).
+before M4 builds on it. M4 (collaboration & sync) is proposed — see the
+[milestone table](#milestones) and the
+[change proposal](../openspec/changes/m4-collaboration-sync/proposal.md); its blocking
+open questions (OQ-1, OQ-8) were decided on 2026-12-27.
 
 ## Milestones
 
@@ -18,7 +20,7 @@ milestone table and the open decisions below (OQ-1, OQ-8).
 | M2: Web gallery | Rendition pipeline (web-sized images), gallery grid/detail views, share-link access, server-side permission enforcement, owner-controlled metadata visibility (GPS stripped by default), accessibility | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m2-web-gallery/proposal.md) |
 | M3: Sharing | Share management (change tier/expiration, contribution counts), guest contribution lifecycle (in-session guest edit/delete, owner moderation with tombstones), photo removal for live shares; desktop Share dialog (Lumenark repo) and catalog feedback sync (M4) excluded | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-sharing/proposal.md) |
 | M3.5: Bearer API key auth | Replace ed25519-v1 request signing with client-generated bearer API keys (ADR-012): auth middleware, enrollment/pairing/recovery request shapes, hash-only key storage, CLI, all signed-request tests, `docs/api.md` auth section | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-5-bearer-auth/proposal.md) |
-| M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | 📋 Planned |
+| M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | 📝 Proposal in review — [change](../openspec/changes/m4-collaboration-sync/proposal.md) |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📋 Planned |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📋 Planned |
 
@@ -31,10 +33,8 @@ requirements (platform spec, SEC, REL, COMP).
 These need an ADR (or an answer in [`requirements.md`](requirements.md) §7) before the
 affected milestone starts:
 
-| ID | Decision | Blocks |
-|---|---|---|
-| OQ-1 | Original-file sync between collaborators (default off) | M4 |
-| OQ-8 | Collaboration file-request authorization, cache-TTL configurability, offline-holder behavior, project entry after file TTL expiry (baseline decided in ADR-011) | M4 |
+None currently — OQ-1 and OQ-8 were decided on 2026-12-27 (recorded in
+[`requirements.md`](requirements.md) §7) and unblock M4.
 
 Decided since the initial draft (recorded as ADRs): guest contributions are per-author
 annotations synced to the owner (ADR-007); shares are live views of their source
@@ -46,6 +46,10 @@ with the M2 change on 2026-12-27; M2 galleries are view-only (OQ-6). Decided
 token is the credential); OQ-5 — expiration is mandatory; OQ-6 — the Hub stays
 view-only with no download-prevention measures and watermarking is a
 Lumenark-app concern; OQ-7 — notifications deferred past M3 (channel undefined).
+Decided 2026-12-27 with the M4 proposal: OQ-1 — original-file sync is opt-in per
+project, default off; OQ-8 — file requests are collaborators-only, cache TTL is
+per-project configurable (default 1 day), requests queue until a holder is online, and
+project entries stay re-fetchable after TTL expiry.
 
 ## Known gaps
 

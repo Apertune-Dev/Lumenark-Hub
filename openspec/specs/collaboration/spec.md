@@ -47,7 +47,7 @@ timestamped in UTC.
 
 Collaborators SHALL receive web-sized renditions of shared photos. Original files SHALL
 NOT be transferred unless the owner explicitly enables original-file sync for that project
-(open question OQ-1; default off).
+(OQ-1 decided 2026-12-27: opt-in per project, default off).
 
 #### Scenario: Collaborator opens a shared photo
 - **WHEN** a collaborator's Lumenark app syncs the project
@@ -107,11 +107,12 @@ collaboration file cache TTL expires.
 
 ### Requirement: Collaboration File Cache TTL
 
-Files received for collaboration SHALL be kept locally for a cache TTL whose default is
-1 day (ADR-011). At TTL expiry the local file SHALL be deleted; the file SHALL remain
-re-fetchable on demand from a machine that still holds it (see On-Demand File Requests).
-Expiration-based deletion SHALL apply to collaboration files only — share expiration
-SHALL NOT delete Hub-held renditions (sharing spec unchanged).
+Files received for collaboration SHALL be kept locally for a cache TTL that the owner
+MAY configure per project, whose default is 1 day (ADR-011; OQ-8 decided 2026-12-27). At
+TTL expiry the local file SHALL be deleted; the file SHALL remain re-fetchable on demand
+from a machine that still holds it (see On-Demand File Requests). Expiration-based
+deletion SHALL apply to collaboration files only — share expiration SHALL NOT delete
+Hub-held renditions (sharing spec unchanged).
 
 #### Scenario: Cache TTL expires
 - **WHEN** a collaboration file's cache TTL passes on a machine
@@ -123,13 +124,26 @@ SHALL NOT delete Hub-held renditions (sharing spec unchanged).
 
 A machine SHALL be able to request a file it needs from the Hub, which SHALL fetch it
 from a machine that holds it and deliver it to the requester (store-and-forward,
-ADR-011). File bytes transit the Hub.
+ADR-011). File bytes transit the Hub. File requests SHALL be authorized by project
+membership: only project collaborators SHALL be able to create, fulfill, or download
+file requests (OQ-8 decided 2026-12-27).
 
 #### Scenario: Machine requests a file another machine holds
 - **WHEN** a machine needs a file that another machine holds
 - **THEN** it SHALL request the file from the Hub
 - **THEN** the Hub SHALL fetch the file from a machine that holds it (when that machine
   is online) and deliver it to the requester
+
+#### Scenario: No holder is online
+- **WHEN** a machine requests a file and no machine holding it is online
+- **THEN** the Hub SHALL queue the request
+- **THEN** the Hub SHALL deliver the file when a machine holding it comes online and
+  syncs (OQ-8 decided 2026-12-27)
+
+#### Scenario: Non-collaborator requests a file
+- **WHEN** a user who is not a project collaborator attempts to create or download a
+  file request for that project
+- **THEN** the Hub SHALL reject the request
 
 ### Requirement: Edit-Graph Version Compatibility
 
