@@ -290,7 +290,13 @@ async fn second_key_shares_access_and_loses_it_on_leave_or_removal(pool: PgPool)
         let response = c
             .authed("GET", &format!("/api/v1/projects/{project}"), "")
             .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        // H8 (slice 4): former members get 403 membership_ended — the
+        // only answer that tells a client its access has ended.
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body_json(response).await["error"]["code"].as_str().unwrap(),
+            "membership_ended"
+        );
         let response = c.authed("GET", "/api/v1/projects", "").await;
         assert!(body_json(response).await.as_array().unwrap().is_empty());
     }
@@ -328,7 +334,12 @@ async fn second_key_shares_access_and_loses_it_on_leave_or_removal(pool: PgPool)
         let response = c
             .authed("GET", &format!("/api/v1/projects/{project}"), "")
             .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
+        // H8 (slice 4): 403 membership_ended for the former member.
+        assert_eq!(response.status(), StatusCode::FORBIDDEN);
+        assert_eq!(
+            body_json(response).await["error"]["code"].as_str().unwrap(),
+            "membership_ended"
+        );
     }
 
     // The owner cannot leave their own project: 400. A stranger gets 404.

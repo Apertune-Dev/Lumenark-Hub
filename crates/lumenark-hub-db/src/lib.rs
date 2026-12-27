@@ -1208,6 +1208,9 @@ pub struct ProjectRow {
     pub name: String,
     pub original_sync_enabled: bool,
     pub file_cache_ttl_seconds: i32,
+    /// H8: opt-in propagation of photo file deletion to other members'
+    /// computers (default false).
+    pub propagate_file_deletion: bool,
     pub created_at: DateTime<Utc>,
     pub deleted_at: Option<DateTime<Utc>>,
 }
@@ -1219,15 +1222,19 @@ pub async fn create_project(
     name: &str,
     original_sync_enabled: bool,
     file_cache_ttl_seconds: i32,
+    propagate_file_deletion: bool,
 ) -> Result<Uuid, sqlx::Error> {
     sqlx::query_scalar::<_, Uuid>(
-        "INSERT INTO projects (owner_user_id, name, original_sync_enabled, file_cache_ttl_seconds)
-         VALUES ($1, $2, $3, $4) RETURNING id",
+        "INSERT INTO projects
+             (owner_user_id, name, original_sync_enabled, file_cache_ttl_seconds,
+              propagate_file_deletion)
+         VALUES ($1, $2, $3, $4, $5) RETURNING id",
     )
     .bind(owner_user_id)
     .bind(name)
     .bind(original_sync_enabled)
     .bind(file_cache_ttl_seconds)
+    .bind(propagate_file_deletion)
     .fetch_one(conn)
     .await
 }
@@ -1240,7 +1247,7 @@ pub async fn find_project(
 ) -> Result<Option<ProjectRow>, sqlx::Error> {
     sqlx::query_as::<_, ProjectRow>(
         "SELECT id, owner_user_id, name, original_sync_enabled, file_cache_ttl_seconds,
-                created_at, deleted_at
+                propagate_file_deletion, created_at, deleted_at
          FROM projects WHERE id = $1",
     )
     .bind(project_id)
@@ -1257,7 +1264,7 @@ pub async fn list_projects_for_user(
 ) -> Result<Vec<ProjectRow>, sqlx::Error> {
     sqlx::query_as::<_, ProjectRow>(
         "SELECT p.id, p.owner_user_id, p.name, p.original_sync_enabled,
-                p.file_cache_ttl_seconds, p.created_at, p.deleted_at
+                p.file_cache_ttl_seconds, p.propagate_file_deletion, p.created_at, p.deleted_at
          FROM projects p
          WHERE p.deleted_at IS NULL AND (
              p.owner_user_id = $1 OR EXISTS (
@@ -1280,18 +1287,21 @@ pub async fn update_project(
     name: Option<&str>,
     original_sync_enabled: Option<bool>,
     file_cache_ttl_seconds: Option<i32>,
+    propagate_file_deletion: Option<bool>,
 ) -> Result<bool, sqlx::Error> {
     let result = sqlx::query(
         "UPDATE projects SET
              name = COALESCE($2, name),
              original_sync_enabled = COALESCE($3, original_sync_enabled),
-             file_cache_ttl_seconds = COALESCE($4, file_cache_ttl_seconds)
+             file_cache_ttl_seconds = COALESCE($4, file_cache_ttl_seconds),
+             propagate_file_deletion = COALESCE($5, propagate_file_deletion)
          WHERE id = $1",
     )
     .bind(project_id)
     .bind(name)
     .bind(original_sync_enabled)
     .bind(file_cache_ttl_seconds)
+    .bind(propagate_file_deletion)
     .execute(conn)
     .await?;
     Ok(result.rows_affected() > 0)
@@ -1503,6 +1513,55 @@ pub async fn list_project_ids_for_key(
     .await
 }
 
+/// The caller's membership state in a project (desktop-client-support
+/// slice 4, H8): owner, active member, ended member (a former membership
+/// record exists — removed, left, or the project was deleted), or stranger
+/// (never a member). Used to answer former members with 403
+/// `membership_ended` while strangers keep 404 (no existence leak).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum MembershipState {
+    Owner,
+    Member,
+    Ended,
+    Stranger,
+}
+
+pub async fn membership_state(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+) -> Result<MembershipState, sqlx::Error> {
+    let state = sqlx::query_scalar::<_, String>(
+        "SELECT CASE
+             WHEN EXISTS (
+                 SELECT 1 FROM projects p JOIN device_keys k ON k.id = $2
+                 WHERE p.id = $1 AND k.user_id = p.owner_user_id
+             ) THEN 'owner'
+             WHEN EXISTS (
+                 SELECT 1 FROM project_collaborators c
+                 JOIN device_keys k ON k.id = $2
+                 WHERE c.project_id = $1 AND c.user_id = k.user_id
+                   AND c.ended_at IS NULL
+             ) THEN 'member'
+             WHEN EXISTS (
+                 SELECT 1 FROM project_collaborators c
+                 JOIN device_keys k ON k.id = $2
+                 WHERE c.project_id = $1 AND c.user_id = k.user_id
+             ) THEN 'ended'
+             ELSE 'stranger' END",
+    )
+    .bind(project_id)
+    .bind(key_id)
+    .fetch_one(conn)
+    .await?;
+    Ok(match state.as_str() {
+        "owner" => MembershipState::Owner,
+        "member" => MembershipState::Member,
+        "ended" => MembershipState::Ended,
+        _ => MembershipState::Stranger,
+    })
+}
+
 /// Owner check for owner-only endpoints: the key belongs to the project's
 /// owning user and the project is not soft-deleted.
 pub async fn is_project_owner(
@@ -1652,6 +1711,9 @@ pub struct ProjectChangeRow {
     /// M5 resolution marker (OQ-12): NULL = ordinary change, 'overwrite' =
     /// stored via the resolution path (push marker, OQ-9).
     pub resolution: Option<String>,
+    /// H8: Hub-stamped on accepted photo tombstones from the project's
+    /// propagate_file_deletion value at accept time; false otherwise.
+    pub delete_files: bool,
     pub created_at: DateTime<Utc>,
 }
 
@@ -1672,6 +1734,8 @@ pub struct NewProjectChange {
     pub tombstone: bool,
     /// M5 resolution marker; None for ordinary changes.
     pub resolution: Option<String>,
+    /// H8: Hub-stamped delete_files flag (photo tombstones only).
+    pub delete_files: bool,
 }
 
 /// Append a change record; returns the Hub-assigned sequence number, or
@@ -1685,8 +1749,8 @@ pub async fn insert_project_change(
         "INSERT INTO project_changes
              (id, project_id, record_id, record_type, field, revision, author_key_id,
               author_display_name, client_timestamp, schema_version, payload, tombstone,
-              resolution)
-         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13)
+              resolution, delete_files)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14)
          ON CONFLICT (id) DO NOTHING
          RETURNING seq",
     )
@@ -1703,6 +1767,7 @@ pub async fn insert_project_change(
     .bind(&change.payload)
     .bind(change.tombstone)
     .bind(change.resolution.as_deref())
+    .bind(change.delete_files)
     .fetch_optional(conn)
     .await
 }
@@ -1718,7 +1783,7 @@ pub async fn list_project_changes_since(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, resolution, created_at
+                payload, tombstone, resolution, delete_files, created_at
          FROM project_changes
          WHERE project_id = $1 AND seq > $2
          ORDER BY seq
@@ -1747,7 +1812,7 @@ pub async fn find_conflicting_change(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, resolution, created_at
+                payload, tombstone, resolution, delete_files, created_at
          FROM project_changes
          WHERE project_id = $1 AND record_id = $2
            AND field IS NOT DISTINCT FROM $3
@@ -1787,7 +1852,7 @@ pub async fn find_project_change_by_id(
     sqlx::query_as::<_, ProjectChangeRow>(
         "SELECT seq, id, project_id, record_id, record_type, field, revision,
                 author_key_id, author_display_name, client_timestamp, schema_version,
-                payload, tombstone, resolution, created_at
+                payload, tombstone, resolution, delete_files, created_at
          FROM project_changes WHERE id = $1",
     )
     .bind(change_id)

@@ -25,6 +25,7 @@ fn change(project_id: Uuid, author_key_id: Uuid, resolution: Option<&str>) -> Ne
         payload: serde_json::json!({"value": "x"}),
         tombstone: false,
         resolution: resolution.map(str::to_string),
+        delete_files: false,
     }
 }
 
@@ -35,7 +36,7 @@ async fn resolution_column_roundtrip(pool: PgPool) {
     let key = add_device_key_with_hash(&mut conn, user, &[1u8; 32], "k", "bearer-v1")
         .await
         .unwrap();
-    let project = create_project(&mut conn, user, "P", false, 86400)
+    let project = create_project(&mut conn, user, "P", false, 86400, false)
         .await
         .unwrap();
 
@@ -61,10 +62,10 @@ async fn project_audit_filters_by_target_or_details(pool: PgPool) {
     let key = add_device_key_with_hash(&mut conn, user, &[2u8; 32], "k", "bearer-v1")
         .await
         .unwrap();
-    let project = create_project(&mut conn, user, "P", false, 86400)
+    let project = create_project(&mut conn, user, "P", false, 86400, false)
         .await
         .unwrap();
-    let other_project = create_project(&mut conn, user, "Q", false, 86400)
+    let other_project = create_project(&mut conn, user, "Q", false, 86400, false)
         .await
         .unwrap();
 

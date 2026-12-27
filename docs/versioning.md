@@ -38,6 +38,23 @@ version-mismatch scenario.
   `code` (see `docs/api.md`) may gain new values in minor releases; existing
   values are never reused with a different meaning.
 
+## Documented exceptions (desktop-client-support, H8)
+
+Two H8 changes go beyond strictly additive shaping and are documented here
+as explicit exceptions, per the owner's decision to keep the 0.1.x line:
+
+- **`file_cache_ttl_seconds` is deprecated.** The field is still accepted in
+  project create/PATCH requests but ignored (no effect on file lifecycle;
+  received files are never deleted automatically — ADR-013), and project
+  responses always return it as `null` instead of an integer. No released
+  client used the field.
+- **Former members get `403 membership_ended` instead of `404`.** After
+  access to a project has ended (member removed, left, or project deleted),
+  project requests from the former member answer `403` with the new code
+  `membership_ended`. Strangers still get `404` (no existence leak), and
+  re-invitation restores normal answers. This is the only answer that
+  authorizes a client to offer deleting received files (ADR-013).
+
 ## Client responsibilities
 
 - Each Lumenark application release documents the Hub `api_version` majors

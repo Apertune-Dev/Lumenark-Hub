@@ -14,7 +14,8 @@ use uuid::Uuid;
 async fn project_create_list_get_and_validation(pool: PgPool) {
     let (client, _code) = TestClient::new(pool).await;
 
-    // Defaults: original sync off (OQ-1), cache TTL 1 day (OQ-8).
+    // Defaults: original sync off (OQ-1), propagate_file_deletion off (H8),
+    // deprecated cache TTL always null (H8).
     let project = create_project(&client, "Trip").await;
     let response = client
         .authed("GET", &format!("/api/v1/projects/{project}"), "")
@@ -23,7 +24,8 @@ async fn project_create_list_get_and_validation(pool: PgPool) {
     let json = body_json(response).await;
     assert_eq!(json["name"].as_str().unwrap(), "Trip");
     assert!(!json["original_sync_enabled"].as_bool().unwrap());
-    assert_eq!(json["file_cache_ttl_seconds"].as_i64().unwrap(), 86400);
+    assert!(json["file_cache_ttl_seconds"].is_null());
+    assert!(!json["propagate_file_deletion"].as_bool().unwrap());
     assert_eq!(json["collaborators"].as_array().unwrap().len(), 0);
 
     // The owner lists the project.
@@ -31,30 +33,37 @@ async fn project_create_list_get_and_validation(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::OK);
     assert_eq!(body_json(response).await.as_array().unwrap().len(), 1);
 
-    // Validation: empty name, over-long name, out-of-range TTL.
+    // Validation: empty name, over-long name.
     let long_name = format!(r#"{{"name":"{}"}}"#, "x".repeat(201));
-    for body in [
-        r#"{"name":""}"#.to_string(),
-        long_name,
-        r#"{"name":"P","file_cache_ttl_seconds":30}"#.to_string(),
-        r#"{"name":"P","file_cache_ttl_seconds":99999999}"#.to_string(),
-    ] {
+    for body in [r#"{"name":""}"#.to_string(), long_name] {
         let response = client.authed("POST", "/api/v1/projects", &body).await;
         assert_eq!(response.status(), StatusCode::BAD_REQUEST, "body: {body}");
     }
 
-    // Settings round-trip via PATCH.
+    // H8: the deprecated file_cache_ttl_seconds is still accepted in
+    // requests but ignored — any value creates the project and responses
+    // always return null for it.
+    for ttl in [30, 99999999] {
+        let body = format!(r#"{{"name":"P","file_cache_ttl_seconds":{ttl}}}"#);
+        let response = client.authed("POST", "/api/v1/projects", &body).await;
+        assert_eq!(response.status(), StatusCode::CREATED, "ttl: {ttl}");
+        assert!(body_json(response).await["file_cache_ttl_seconds"].is_null());
+    }
+
+    // Settings round-trip via PATCH; the deprecated TTL is accepted but
+    // ignored (response null), propagate_file_deletion round-trips (H8).
     let response = client
         .authed(
             "PATCH",
             &format!("/api/v1/projects/{project}"),
-            r#"{"original_sync_enabled":true,"file_cache_ttl_seconds":3600}"#,
+            r#"{"original_sync_enabled":true,"file_cache_ttl_seconds":3600,"propagate_file_deletion":true}"#,
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let json = body_json(response).await;
     assert!(json["original_sync_enabled"].as_bool().unwrap());
-    assert_eq!(json["file_cache_ttl_seconds"].as_i64().unwrap(), 3600);
+    assert!(json["file_cache_ttl_seconds"].is_null());
+    assert!(json["propagate_file_deletion"].as_bool().unwrap());
     assert_eq!(json["name"].as_str().unwrap(), "Trip");
 
     // PATCH with no fields is rejected.
@@ -214,7 +223,13 @@ async fn invite_redeem_journey_and_collaborator_management(pool: PgPool) {
     let response = guest
         .authed("GET", &format!("/api/v1/projects/{project}"), "")
         .await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    // H8 (slice 4): a removed member gets 403 membership_ended — the only
+    // answer that tells a client its access has ended.
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await["error"]["code"].as_str().unwrap(),
+        "membership_ended"
+    );
     let response = guest.authed("GET", "/api/v1/projects", "").await;
     assert!(body_json(response).await.as_array().unwrap().is_empty());
 
@@ -251,12 +266,22 @@ async fn project_deletion_revokes_access_and_writes_tombstone(pool: PgPool) {
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
-    // Everyone loses access; the project leaves all lists.
+    // Everyone loses access; the project leaves all lists. H8 (slice 4):
+    // the owner of the deleted project keeps 404; the former member gets
+    // 403 membership_ended.
+    let response = client
+        .authed("GET", &format!("/api/v1/projects/{project}"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    let response = guest
+        .authed("GET", &format!("/api/v1/projects/{project}"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await["error"]["code"].as_str().unwrap(),
+        "membership_ended"
+    );
     for c in [&client, &guest] {
-        let response = c
-            .authed("GET", &format!("/api/v1/projects/{project}"), "")
-            .await;
-        assert_eq!(response.status(), StatusCode::NOT_FOUND);
         let response = c.authed("GET", "/api/v1/projects", "").await;
         assert!(body_json(response).await.as_array().unwrap().is_empty());
     }

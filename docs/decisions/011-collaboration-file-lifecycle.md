@@ -1,6 +1,10 @@
 # ADR-011: Collaboration file lifecycle — TTL caches, edit cleanup on delete notices, Hub store-and-forward file requests
 
-- **Status:** Accepted
+- **Status:** Partially superseded — points 1 and 3 are replaced by
+  [ADR-013](013-no-automatic-file-deletion.md) (no automatic deletion,
+  opt-in `propagate_file_deletion`, `membership_ended` signal); points 2
+  (share expiration scope), 4 (Hub store-and-forward file requests), and 5
+  (OQ-1 stays open) remain in force.
 - **Deciders:** Project owner
 - **Date:** 2026-12-27
 

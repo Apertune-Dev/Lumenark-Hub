@@ -222,13 +222,20 @@ forms only on the session author's own comments.
 
 All endpoints below are authenticated with the bearer API key. **Authorization
 convention:** project-scoped endpoints check membership per request —
-non-members, removed collaborators, and missing projects are
-indistinguishable (`404 not_found`, no existence leak), and authorization runs
-before body validation. Membership is **per user** (desktop-client-support
-H1): all of a user's device keys share access, so a member's second computer
-sees and can open the project; the project owner's user is implicitly a member
-via ownership. Owner-only endpoints additionally verify ownership. All
-mutations are audit-logged.
+non-members and missing projects are indistinguishable (`404 not_found`, no
+existence leak), and authorization runs before body validation. Membership is
+**per user** (desktop-client-support H1): all of a user's device keys share
+access, so a member's second computer sees and can open the project; the
+project owner's user is implicitly a member via ownership. Owner-only
+endpoints additionally verify ownership. All mutations are audit-logged.
+
+**Ended memberships (desktop-client-support H8):** a former member (removed,
+left, or member of a deleted project) gets `403` with code `membership_ended`
+on project requests instead of `404` — the only answer that tells a client its
+access has ended (and the only one that may authorize deleting received
+files); strangers still get `404`, and re-invitation restores normal answers.
+See [versioning.md](versioning.md#documented-exceptions-desktop-client-support-h8)
+and ADR-013.
 
 **Hub-owner distinction (desktop-client-support H1):** the first enrolled user
 is the Hub owner; users created by invitation join are not. Creating projects,
@@ -240,10 +247,10 @@ keys get `403 forbidden`. Non-owner users may still use `/pairing-codes` and
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| `POST /api/v1/projects` | **Hub owner** | Create a project `{"name","original_sync_enabled","file_cache_ttl_seconds"}` → 201. `original_sync_enabled` defaults to `false` (OQ-1: opt-in per project); `file_cache_ttl_seconds` defaults to `86400` (OQ-8: per-project cache TTL, validated 60–2592000) |
+| `POST /api/v1/projects` | **Hub owner** | Create a project `{"name","original_sync_enabled","file_cache_ttl_seconds","propagate_file_deletion"}` → 201. `original_sync_enabled` defaults to `false` (OQ-1: opt-in per project); `propagate_file_deletion` defaults to `false` (H8: opt-in deletion propagation, ADR-013); `file_cache_ttl_seconds` is **deprecated** (H8) — accepted but ignored, responses always return `null` |
 | `GET /api/v1/projects` | any active key | List my projects (owned + collaborated via any of my keys; deleted excluded) |
 | `GET /api/v1/projects/{id}` | member | Project settings + collaborator list (key id, label, display name, added_at) |
-| `PATCH /api/v1/projects/{id}` | owner | Update name/settings (unset fields keep values; at least one required) |
+| `PATCH /api/v1/projects/{id}` | owner | Update name/settings (unset fields keep values; at least one of `name`, `original_sync_enabled`, `file_cache_ttl_seconds`, `propagate_file_deletion` required). `propagate_file_deletion` (H8) is owner-only and audit-logged with details; the deprecated `file_cache_ttl_seconds` is accepted but ignored (a PATCH carrying only it is an accepted no-op) |
 | `DELETE /api/v1/projects/{id}` | owner | Soft-delete: writes a project-level **tombstone change record**, revokes all memberships, in one transaction → 204. No client files are touched |
 | `POST /api/v1/projects/{id}/invite-codes` | owner | Create a single-use, 15-minute invite code → `{"code","expires_in_seconds"}`; shown once, SHA-256 hashed at rest, attempt-limited (5). Optional JSON body `{"role":"view"\|"comment+rate"\|"edit"}` (Content-Type: application/json) sets the role the code grants; no JSON body grants `edit` |
 | `POST /api/v1/projects/invitations/redeem` | any active key | `{"code"}` → `{"project_id"}`; the key's user becomes a collaborator. Invalid/expired/used/limit codes → `403 invalid_code`; owners and existing members cannot redeem (code not consumed). A former member re-redeeming revives their ended membership |
@@ -278,7 +285,15 @@ stable `record_id`, `record_type` (`photo\|comment\|rating\|color_tag\|keyword\|
 optional `field` (null = record-level), `revision`, author `client_timestamp`
 (device UTC clock, stored unmodified), `schema_version`, opaque `payload`
 JSON, and a `tombstone` flag. Every record carries `author_key_id` and an
-`author_display_name` **snapshot** taken at write time.
+`author_display_name` **snapshot** taken at write time, plus a `delete_files`
+flag (H8, ADR-013): the Hub stamps accepted **photo tombstones** with the
+project's `propagate_file_deletion` value **at accept time** (client-sent
+values are ignored; all other changes and all pre-existing records keep
+`false`; changing the setting later never alters earlier changes). The flag
+is returned in pull and snapshot responses and applies only to files a
+member received from others — a member who added a photo keeps their own
+original (client-enforced). Received files are otherwise kept indefinitely;
+the deprecated `file_cache_ttl_seconds` no longer expires anything.
 
 | Method & path | Access | Purpose |
 |---|---|---|
