@@ -1,0 +1,92 @@
+name: Release
+
+# Automated release publishing (release-automation change, design §1–§2, §4–§6).
+# A version tag triggers: gate (the project's five checks on the tagged commit)
+# → publish (packages via scripts/build-packages.sh, then the GitHub release).
+# Container image publishing to ghcr.io arrives in slice 2 of the change.
+# Nothing is published unless the gate passes. Actions are pinned by full
+# commit SHA (design §4); the comments name the moving ref they track.
+
+on:
+  push:
+    tags:
+      - 'v*'
+
+permissions:
+  contents: read
+
+jobs:
+  gate:
+    name: Gate (five checks on the tagged commit)
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    services:
+      postgres:
+        image: postgres:18-alpine
+        env:
+          POSTGRES_USER: hub
+          POSTGRES_PASSWORD: hub
+          POSTGRES_DB: lumenark_hub
+        ports:
+          - 55432:5432
+        options: >-
+          --health-cmd "pg_isready -U hub -d lumenark_hub"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7
+        with:
+          python-version: "3.x"
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # @stable
+        with:
+          components: rustfmt, clippy
+      - name: Format check
+        run: cargo fmt --all -- --check
+      - name: Clippy
+        run: cargo clippy --workspace --all-targets -- -D warnings
+      - name: Tests
+        run: cargo test --workspace --all-targets
+        env:
+          DATABASE_URL: postgres://hub:hub@localhost:55432/lumenark_hub
+      - name: Docs consistency
+        run: python3 scripts/check_docs.py
+      - name: NOTICE drift check
+        run: python3 scripts/generate_notice.py --check
+      - name: Script unit tests
+        run: python3 -m unittest discover -s scripts -p 'test_*.py'
+
+  publish:
+    name: Build packages and create the GitHub release
+    needs: gate
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: dtolnay/rust-toolchain@e3de266d830a87de7ef0d2a8fd0427848d6e58f1 # @stable
+      - name: Install rpmbuild
+        run: sudo apt-get update && sudo apt-get install -y rpm
+      - name: Build packages (repo script, single source of truth)
+        run: bash scripts/build-packages.sh
+      - name: Create the GitHub release
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          TAG="${GITHUB_REF#refs/tags/}"
+          # Pre-release detection (design §5): a pre-release identifier in the
+          # tag marks the GitHub release as a pre-release.
+          args=()
+          case "$TAG" in
+            *rc*|*beta*|*alpha*|*pre*) args+=(--prerelease) ;;
+          esac
+          # Fails loudly if a release for this tag already exists (re-runs
+          # must delete it first) — no silent overwrites of published releases.
+          gh release create "$TAG" out/*.deb out/*.rpm \
+            --title "Lumenark Hub ${TAG#v}" \
+            --generate-notes \
+            --verify-tag \
+            "${args[@]}"
