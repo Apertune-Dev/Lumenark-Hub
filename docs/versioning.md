@@ -52,3 +52,16 @@ version-mismatch scenario.
   breaking changes, in a new OpenSpec change with a migration plan.
 - `api_version` only changes when a new major prefix is introduced; the
   string is a constant in `crates/lumenark-hub-api/src/routes.rs`.
+
+## Release tags
+
+Hub releases are cut as git tags `vX.Y.Z` pointing at a `main` commit; the tag
+version matches the workspace `version` in `Cargo.toml` (reported as
+`hub_version` by `GET /api/v1/version`). Tags carrying a pre-release identifier
+(`rc`, `beta`, `alpha`, `pre` — for example `v0.2.0-rc.1`) publish GitHub
+**pre-releases**; plain `vX.Y.Z` tags publish full releases. The release
+pipeline (`.github/workflows/release.yml`) runs the project's checks on the
+tagged commit and publishes only when they pass; packages are built by
+`scripts/build-packages.sh`, the same script operators can run locally, and the
+container image is published to the project registry (see
+`docs/deployment.md`).
