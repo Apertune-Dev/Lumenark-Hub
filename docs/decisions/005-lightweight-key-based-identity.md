@@ -1,6 +1,6 @@
 # ADR-005: Lightweight key-based identity
 
-- **Status:** Accepted
+- **Status:** Superseded by [ADR-012](012-bearer-api-key-authentication.md) (authentication mechanism only — ADR-012 lists which decisions remain in force)
 - **Deciders:** Project owner
 - **Date:** 2026-12-26
 

@@ -12,16 +12,19 @@ what was tried before.
 | [002](002-openspec-spec-driven-development.md) | OpenSpec propose → apply → archive; no implementation without an approved spec or active change | Accepted |
 | [003](003-rust-backend-with-web-frontend.md) | Rust backend; browser-based web frontend for the gallery | Accepted |
 | [004](004-self-hosted-postgresql-podman.md) | Self-hosted server; podman container or bare-metal installation with PostgreSQL | Accepted |
-| [005](005-lightweight-key-based-identity.md) | Identity is a per-application cryptographic keypair; no accounts or passwords; guests use display names | Accepted |
+| [005](005-lightweight-key-based-identity.md) | Identity is a per-application generated key; no accounts or passwords; guests use display names — authentication mechanism superseded by ADR-012 | Superseded |
 | [006](006-offline-first-sync-user-confirmed-conflicts.md) | Offline-first sync; conflicts are resolved only by user confirmation (overwrite server / stay out of sync / load from server), one or all | Accepted |
 | [007](007-guest-contributions-are-per-author-annotations.md) | Guest comments merge into the owner's thread via the standard merge model; guest ratings/labels are per-author annotations and never overwrite the owner's own values without explicit adoption | Accepted |
 | [008](008-shares-are-live-views.md) | A share is a live view of its source folder, project, or collection; membership changes propagate | Accepted |
 | [009](009-gallery-server-rendered-rust-templates.md) | Gallery is server-rendered HTML from Rust templates; no TypeScript SPA or node toolchain | Accepted |
 | [010](010-rendition-storage-local-filesystem.md) | Renditions are uploaded pre-rendered by the Lumenark app and stored on the local filesystem behind a trait; S3-compatible storage later | Accepted |
 | [011](011-collaboration-file-lifecycle.md) | Collaboration files: deletion notices clean up local edits but never delete remote files; files live in TTL caches (default 1 day) and are re-fetchable on demand via Hub store-and-forward | Accepted |
+| [012](012-bearer-api-key-authentication.md) | Client-generated bearer API key (Authorization: Bearer header, Hub stores SHA-256 hash only); TLS mandatory for remote connections; supersedes ADR-005's signing mechanism | Accepted |
 
 ADR-009 and ADR-010 were accepted with the M2 web-gallery change on 2026-12-27;
-ADR-011 was accepted on 2026-12-27 while refining the M4 collaboration file model.
+ADR-011 was accepted on 2026-12-27 while refining the M4 collaboration file model;
+ADR-012 was accepted on 2026-12-27, replacing ADR-005's request-signing mechanism with
+client-generated bearer API keys.
 Open decisions that still need an ADR are listed in
 [../roadmap.md](../roadmap.md#open-decisions) (original-file sync and collaboration
 file-request details; share passwords, expiration policy, downloads/watermarking, and
