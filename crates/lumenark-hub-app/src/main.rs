@@ -55,6 +55,12 @@ async fn run() -> Result<(), StartupError> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(lumenark_hub_api::DEFAULT_FILE_REQUEST_TTL_SECONDS);
+    // TLS peer enforcement (M6 slice 2, OQ-14): on by default; the
+    // documented escape hatch is HUB_REQUIRE_TLS=0 (e.g. exotic
+    // topologies with a remote TLS proxy — see docs/deployment.md).
+    let require_tls: bool = std::env::var("HUB_REQUIRE_TLS")
+        .map(|v| v != "0")
+        .unwrap_or(true);
 
     let pool = db::connect(&database_url).await?;
     db::migrate(&pool).await?;
@@ -63,7 +69,8 @@ async fn run() -> Result<(), StartupError> {
     let state = AppState::new(pool, rate_limit_per_minute, store, max_rendition_bytes)
         .with_gallery_page_size(gallery_page_size)
         .with_max_file_relay_bytes(max_file_relay_bytes)
-        .with_file_request_ttl_seconds(file_request_ttl_seconds);
+        .with_file_request_ttl_seconds(file_request_ttl_seconds)
+        .with_require_tls(require_tls);
 
     // Housekeeping for store-and-forward file requests (M4 design §4):
     // cancel stale requests and purge relay copies at startup and then

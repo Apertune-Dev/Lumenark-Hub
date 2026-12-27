@@ -17,14 +17,14 @@ recorded in each PR.
 
 ## Slice 2 — TLS peer enforcement + version endpoint (OQ-14, OQ-17)
 
-- [ ] `require_tls` middleware (design §2): non-loopback peer + flag on → 426
+- [x] `require_tls` middleware (design §2): non-loopback peer + flag on → 426
   `tls_required`; loopback / no peer info / flag off → pass; `AppState.require_tls`
   (default true) + `with_require_tls` builder; app reads `HUB_REQUIRE_TLS` (default 1)
-- [ ] `GET /api/v1/version` in the public rate-limited group: `{api_version: "1",
+- [x] `GET /api/v1/version` in the public rate-limited group: `{api_version: "1",
   hub_version: env!("CARGO_PKG_VERSION")}` (design §3)
-- [ ] Tests: middleware matrix (non-loopback → 426, loopback → pass, no extension →
+- [x] Tests: middleware matrix (non-loopback → 426, loopback → pass, no extension →
   pass, disabled → pass); version endpoint shape + rate limiting
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 3 — NOTICE generator + policy/ops docs
 

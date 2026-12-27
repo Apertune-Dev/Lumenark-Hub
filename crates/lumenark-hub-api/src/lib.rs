@@ -47,6 +47,10 @@ pub struct AppState {
     /// Stale file-request TTL in seconds for housekeeping
     /// (`HUB_FILE_REQUEST_TTL_SECONDS`, M4 design §4).
     pub file_request_ttl_seconds: i64,
+    /// TLS peer enforcement (M6 slice 2, OQ-14): when on, plain-HTTP
+    /// requests from non-loopback peers are refused with 426
+    /// `tls_required`. Default on; `HUB_REQUIRE_TLS=0` disables.
+    pub require_tls: bool,
 }
 
 impl AppState {
@@ -73,6 +77,7 @@ impl AppState {
             gallery_page_size: 100,
             max_file_relay_bytes: DEFAULT_MAX_FILE_RELAY_BYTES,
             file_request_ttl_seconds: DEFAULT_FILE_REQUEST_TTL_SECONDS,
+            require_tls: true,
         }
     }
 
@@ -104,11 +109,25 @@ impl AppState {
         self.file_request_ttl_seconds = seconds.max(1);
         self
     }
+
+    /// Override TLS peer enforcement (tests and `HUB_REQUIRE_TLS`).
+    pub fn with_require_tls(mut self, on: bool) -> Self {
+        self.require_tls = on;
+        self
+    }
 }
 
 /// Build the full router: API under `/api/v1`, public gallery under `/s`.
 pub fn router(state: AppState) -> axum::Router {
     let api = routes::router(state.clone());
-    let gallery = gallery::router(state);
+    let gallery = gallery::router(state.clone());
+    // M6 slice 2 (OQ-14, design §2): TLS peer enforcement wraps the
+    // whole router — API and gallery alike. Loopback peers (same-host
+    // reverse proxies terminating TLS) and requests without peer info
+    // (in-process tests) pass through.
     api.nest("/s", gallery)
+        .layer(axum::middleware::from_fn_with_state(
+            state,
+            auth::require_tls,
+        ))
 }

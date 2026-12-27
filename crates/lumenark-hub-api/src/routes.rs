@@ -52,6 +52,13 @@ pub struct EnrollResponse {
     warning: &'static str,
 }
 
+/// Version report returned by `GET /api/v1/version` (M6 slice 2).
+#[derive(Serialize)]
+pub struct VersionResponse {
+    api_version: &'static str,
+    hub_version: &'static str,
+}
+
 #[derive(Serialize)]
 pub struct CodeResponse {
     code: String,
@@ -232,6 +239,9 @@ pub fn router(state: AppState) -> Router {
         .route("/pair", post(pair))
         .route("/recover", post(recover))
         .route("/health", get(health))
+        // M6 slice 2 (OQ-17, design §3): public version report so
+        // clients can check API compatibility before authenticating.
+        .route("/version", get(version))
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             auth::rate_limit,
@@ -313,6 +323,17 @@ pub fn router(state: AppState) -> Router {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+/// API version report (M6 slice 2, OQ-17, design §3). `api_version` is
+/// the stable `/api/v1` major; `hub_version` is the crate version.
+/// Public like /health: it exposes no sensitive data and lets clients
+/// report version mismatches clearly (platform spec COMP-01).
+async fn version() -> Json<VersionResponse> {
+    Json(VersionResponse {
+        api_version: "1",
+        hub_version: env!("CARGO_PKG_VERSION"),
+    })
 }
 
 async fn enroll(
