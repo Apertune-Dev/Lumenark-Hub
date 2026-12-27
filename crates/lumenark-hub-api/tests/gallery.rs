@@ -13,12 +13,12 @@ use uuid::Uuid;
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn gallery_serves_grid_detail_and_rendition(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection = create_collection(&mut client, "Trips").await;
-    let photo = create_photo(&mut client, collection, "Sunset").await;
-    let response = upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "Trips").await;
+    let photo = create_photo(&client, collection, "Sunset").await;
+    let response = upload_rendition(&client, photo, "webp", &fake_webp()).await;
     assert_eq!(response.status(), StatusCode::OK);
-    let (_share_id, token) = create_share(&mut client, collection, "read").await;
+    let (_share_id, token) = create_share(&client, collection, "read").await;
 
     // Grid lists the photo with a link to its detail view.
     let request = Request::get(format!("/s/{token}"))
@@ -84,11 +84,11 @@ async fn gallery_serves_grid_detail_and_rendition(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn unknown_revoked_and_expired_shares_are_denied(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, "read").await;
+    let (client, _code) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, "read").await;
 
     // Unknown token -> 404.
     let request = Request::get("/s/DOESNOTEXIST").body(Body::empty()).unwrap();
@@ -96,7 +96,7 @@ async fn unknown_revoked_and_expired_shares_are_denied(pool: PgPool) {
 
     // Revoked -> 404 (no existence leak).
     let response = client
-        .signed("DELETE", &format!("/api/v1/shares/{share_id}"), "")
+        .authed("DELETE", &format!("/api/v1/shares/{share_id}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let request = Request::get(format!("/s/{token}"))
@@ -105,7 +105,7 @@ async fn unknown_revoked_and_expired_shares_are_denied(pool: PgPool) {
     assert_eq!(client.send(request).await.status(), StatusCode::NOT_FOUND);
 
     // Expired -> 410 (expiration moved into the past directly in the DB).
-    let (share_id2, token2) = create_share(&mut client, collection, "read").await;
+    let (share_id2, token2) = create_share(&client, collection, "read").await;
     sqlx::query("UPDATE shares SET expires_at = now() - interval '1 hour' WHERE id = $1")
         .bind(share_id2)
         .execute(&pool)
@@ -119,12 +119,12 @@ async fn unknown_revoked_and_expired_shares_are_denied(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn cross_collection_photos_are_not_served(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection_a = create_collection(&mut client, "A").await;
-    let collection_b = create_collection(&mut client, "B").await;
-    let photo_b = create_photo(&mut client, collection_b, "Secret").await;
-    upload_rendition(&mut client, photo_b, "webp", &fake_webp()).await;
-    let (_share, token) = create_share(&mut client, collection_a, "read").await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection_a = create_collection(&client, "A").await;
+    let collection_b = create_collection(&client, "B").await;
+    let photo_b = create_photo(&client, collection_b, "Secret").await;
+    upload_rendition(&client, photo_b, "webp", &fake_webp()).await;
+    let (_share, token) = create_share(&client, collection_a, "read").await;
 
     // Photo from collection B through collection A's share -> 404.
     let request = Request::get(format!("/s/{token}/photos/{photo_b}"))
@@ -139,11 +139,11 @@ async fn cross_collection_photos_are_not_served(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn metadata_visibility_filters_gps_by_default(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection = create_collection(&mut client, "C").await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "C").await;
     let body = r#"{"title":"P","metadata":{"iso":100,"gps_latitude":52.5,"copyright":"me"}}"#;
     let response = client
-        .signed(
+        .authed(
             "POST",
             &format!("/api/v1/collections/{collection}/photos"),
             body,
@@ -152,7 +152,7 @@ async fn metadata_visibility_filters_gps_by_default(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::CREATED);
     let json = body_json(response).await;
     let photo = Uuid::parse_str(json["id"].as_str().unwrap()).unwrap();
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
 
     // Share lists iso, gps_latitude and copyright as visible fields, but
     // allow_location stays false (the default).
@@ -160,7 +160,7 @@ async fn metadata_visibility_filters_gps_by_default(pool: PgPool) {
     let body = format!(
         r#"{{"collection_id":"{collection}","tier":"read","expires_at":"{expires}","metadata_visibility":{{"fields":["iso","gps_latitude","copyright"]}}}}"#
     );
-    let response = client.signed("POST", "/api/v1/shares", &body).await;
+    let response = client.authed("POST", "/api/v1/shares", &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let json = body_json(response).await;
     let token = json["url"]
@@ -187,13 +187,13 @@ async fn metadata_visibility_filters_gps_by_default(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn grid_paginates(pool: PgPool) {
-    let (mut client, _code) = TestClient::with_page_size(pool, 2).await;
-    let collection = create_collection(&mut client, "C").await;
+    let (client, _code) = TestClient::with_page_size(pool, 2).await;
+    let collection = create_collection(&client, "C").await;
     for i in 0..3 {
-        let photo = create_photo(&mut client, collection, &format!("P{i}")).await;
-        upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
+        let photo = create_photo(&client, collection, &format!("P{i}")).await;
+        upload_rendition(&client, photo, "webp", &fake_webp()).await;
     }
-    let (_share, token) = create_share(&mut client, collection, "read").await;
+    let (_share, token) = create_share(&client, collection, "read").await;
 
     // Page 1 has 2 photos and a link to page 2.
     let request = Request::get(format!("/s/{token}"))

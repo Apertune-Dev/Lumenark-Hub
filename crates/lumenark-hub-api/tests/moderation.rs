@@ -13,11 +13,11 @@ use uuid::Uuid;
 /// Set up an owner with one collection, one photo with a rendition, and a
 /// share of the given tier; returns (client, pool, share id, token, photo id).
 async fn setup(pool: PgPool, tier: &str) -> (TestClient, PgPool, Uuid, String, Uuid) {
-    let (mut client, _code) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, tier).await;
+    let (client, _code) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, tier).await;
     (client, pool, share_id, token, photo)
 }
 
@@ -47,8 +47,8 @@ async fn comment(
 }
 
 /// Audit actions of the owner, via the signed audit endpoint.
-async fn audit_actions(client: &mut TestClient) -> Vec<String> {
-    let response = client.signed("GET", "/api/v1/audit", "").await;
+async fn audit_actions(client: &TestClient) -> Vec<String> {
+    let response = client.authed("GET", "/api/v1/audit", "").await;
     assert_eq!(response.status(), StatusCode::OK);
     let json = body_json(response).await;
     json.as_array()
@@ -60,7 +60,7 @@ async fn audit_actions(client: &mut TestClient) -> Vec<String> {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn owner_lists_contributions_including_hidden(pool: PgPool) {
-    let (mut client, pool, share_id, token, photo) = setup(pool, "comment+rate").await;
+    let (client, pool, share_id, token, photo) = setup(pool, "comment+rate").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     // Ann contributes all three kinds; Bob adds a second comment.
@@ -89,7 +89,7 @@ async fn owner_lists_contributions_including_hidden(pool: PgPool) {
 
     // The owner's moderation list shows everything with flags.
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{share_id}/contributions"),
             "",
@@ -124,7 +124,7 @@ async fn owner_lists_contributions_including_hidden(pool: PgPool) {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{share_id}/contributions"),
             "",
@@ -141,9 +141,9 @@ async fn owner_lists_contributions_including_hidden(pool: PgPool) {
     assert!(ann["tombstone"].as_bool().unwrap());
 
     // Foreign user and unknown share: 404 (no existence leak).
-    let mut foreign = foreign_client(&client, &pool).await;
+    let foreign = foreign_client(&client, &pool).await;
     let response = foreign
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{share_id}/contributions"),
             "",
@@ -151,7 +151,7 @@ async fn owner_lists_contributions_including_hidden(pool: PgPool) {
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{}/contributions", Uuid::new_v4()),
             "",
@@ -162,7 +162,7 @@ async fn owner_lists_contributions_including_hidden(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn owner_hides_and_unhides_contributions(pool: PgPool) {
-    let (mut client, pool, share_id, token, photo) = setup(pool, "comment+rate").await;
+    let (client, pool, share_id, token, photo) = setup(pool, "comment+rate").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     let (status, json, ann_cookie) = comment(&client, &base, "Ann", "moderate me", None).await;
@@ -196,7 +196,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
 
     // Hide the comment: tombstone set, thread and counts exclude it.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{comment_id}"),
             r#"{"hidden":true}"#,
@@ -218,7 +218,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
         !html.contains("moderate me"),
         "hidden comment leaves the thread"
     );
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     assert_eq!(
         json[0]["contribution_counts"]["comments"].as_i64().unwrap(),
@@ -227,7 +227,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
 
     // Unhide: restored everywhere.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{comment_id}"),
             r#"{"hidden":false}"#,
@@ -240,7 +240,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
 
     // Hide the rating and the color tag (hidden flag, not tombstone).
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/ratings/{rating_id}"),
             r#"{"hidden":true}"#,
@@ -248,7 +248,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
         .await;
     assert_eq!(response.status(), StatusCode::OK);
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/color_tags/{tag_id}"),
             r#"{"hidden":true}"#,
@@ -267,7 +267,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
         .await
         .unwrap();
     assert!(hidden);
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     assert_eq!(
         json[0]["contribution_counts"]["ratings"].as_i64().unwrap(),
@@ -281,7 +281,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
     );
     // The moderation list still shows them, flagged.
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{share_id}/contributions"),
             "",
@@ -292,7 +292,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
     assert!(json["color_tags"][0]["hidden"].as_bool().unwrap());
 
     // Audit trail: hide and unhide actions with the contribution as target.
-    let actions = audit_actions(&mut client).await;
+    let actions = audit_actions(&client).await;
     for expected in [
         "comment.hide",
         "comment.unhide",
@@ -307,7 +307,7 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
 
     // Invalid kind, unknown contribution, foreign user: 400/404.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/widgets/{comment_id}"),
             r#"{"hidden":true}"#,
@@ -315,16 +315,16 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{}", Uuid::new_v4()),
             r#"{"hidden":true}"#,
         )
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
-    let mut foreign = foreign_client(&client, &pool).await;
+    let foreign = foreign_client(&client, &pool).await;
     let response = foreign
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{comment_id}"),
             r#"{"hidden":true}"#,
@@ -345,15 +345,15 @@ async fn owner_hides_and_unhides_contributions(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
-    let (mut client, pool, _share_id, token, photo_a) = setup(pool, "comment+rate").await;
+    let (client, pool, _share_id, token, photo_a) = setup(pool, "comment+rate").await;
     // A second photo that stays visible.
     let collection: Uuid = sqlx::query_scalar("SELECT collection_id FROM photos WHERE id = $1")
         .bind(photo_a)
         .fetch_one(&pool)
         .await
         .unwrap();
-    let photo_b = create_photo(&mut client, collection, "B stays").await;
-    upload_rendition(&mut client, photo_b, "webp", &fake_webp()).await;
+    let photo_b = create_photo(&client, collection, "B stays").await;
+    upload_rendition(&client, photo_b, "webp", &fake_webp()).await;
     let base_a = format!("/s/{token}/photos/{photo_a}");
 
     // Ann comments on photo A.
@@ -373,7 +373,7 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
 
     // Owner soft-removes photo A.
     let response = client
-        .signed("DELETE", &format!("/api/v1/photos/{photo_a}"), "")
+        .authed("DELETE", &format!("/api/v1/photos/{photo_a}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let removed_at: Option<chrono::DateTime<chrono::Utc>> =
@@ -430,10 +430,10 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
 
     // Idempotent: a second delete is still 204 and does not re-audit.
     let response = client
-        .signed("DELETE", &format!("/api/v1/photos/{photo_a}"), "")
+        .authed("DELETE", &format!("/api/v1/photos/{photo_a}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
-    let actions = audit_actions(&mut client).await;
+    let actions = audit_actions(&client).await;
     assert_eq!(
         actions.iter().filter(|a| *a == "photo.remove").count(),
         1,
@@ -449,7 +449,7 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
         .unwrap();
     assert_eq!(renditions, 1, "rendition row remains after soft remove");
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{_share_id}/contributions"),
             "",
@@ -459,9 +459,9 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
     assert_eq!(json["comments"].as_array().unwrap().len(), 1);
 
     // Foreign user and unknown photo: 404; the foreign attempt removes nothing.
-    let mut foreign = foreign_client(&client, &pool).await;
+    let foreign = foreign_client(&client, &pool).await;
     let response = foreign
-        .signed("DELETE", &format!("/api/v1/photos/{photo_b}"), "")
+        .authed("DELETE", &format!("/api/v1/photos/{photo_b}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
     let removed_at: Option<chrono::DateTime<chrono::Utc>> =
@@ -475,7 +475,7 @@ async fn photo_removal_hides_it_from_the_gallery(pool: PgPool) {
         "foreign delete left photo B untouched"
     );
     let response = client
-        .signed("DELETE", &format!("/api/v1/photos/{}", Uuid::new_v4()), "")
+        .authed("DELETE", &format!("/api/v1/photos/{}", Uuid::new_v4()), "")
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 }

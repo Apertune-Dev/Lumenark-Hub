@@ -14,11 +14,11 @@ use uuid::Uuid;
 /// Set up an owner with one collection, one photo with a rendition, and a
 /// share of the given tier; returns (client, token, photo id).
 async fn setup(pool: PgPool, tier: &str) -> (TestClient, String, Uuid) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (_share, token) = create_share(&mut client, collection, tier).await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (_share, token) = create_share(&client, collection, tier).await;
     (client, token, photo)
 }
 
@@ -246,11 +246,11 @@ async fn browser_form_posts_work_and_thread_renders(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn contribution_rate_limit_returns_429(pool: PgPool) {
-    let (mut client, _code) = TestClient::with_contribution_limit(pool, 2).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (_share, token) = create_share(&mut client, collection, "comment").await;
+    let (client, _code) = TestClient::with_contribution_limit(pool, 2).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (_share, token) = create_share(&client, collection, "comment").await;
     let path = format!("/s/{token}/photos/{photo}/comments");
 
     let mut statuses = Vec::new();

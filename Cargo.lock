@@ -922,7 +922,6 @@ name = "lumenark-hub-api"
 version = "0.1.0"
 dependencies = [
  "axum",
- "base64 0.23.1",
  "chrono",
  "ed25519-dalek",
  "governor",
@@ -989,7 +988,6 @@ name = "lumenark-hub-identity"
 version = "0.1.0"
 dependencies = [
  "chrono",
- "ed25519-dalek",
  "lumenark-hub-core",
  "lumenark-hub-db",
  "rand 0.10.5",

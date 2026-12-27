@@ -1,30 +1,32 @@
-//! ed25519-v1 signed-request authentication and rate limiting middleware
-//! (M1 design §4, §8).
+//! Bearer API key authentication and rate limiting middleware
+//! (M1 design §8; M3.5/ADR-012 design §6).
 
-use axum::body::Body;
 use axum::extract::{ConnectInfo, Request, State};
-use axum::http::{HeaderMap, StatusCode};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use chrono::{Duration, Utc};
-use lumenark_hub_core::{Algorithm, canonical_string};
-use lumenark_hub_db as db;
-use lumenark_hub_identity::verify_signature;
+use lumenark_hub_identity as identity;
 use std::net::SocketAddr;
 use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
 
-const TIMESTAMP_WINDOW_SECS: i64 = 300;
-
-fn header<'a>(headers: &'a HeaderMap, name: &str) -> Result<&'a str, ApiError> {
-    headers
-        .get(name)
+/// Extract the bearer credential from the `Authorization` header.
+/// The scheme is matched case-insensitively (RFC 7235); exactly one
+/// credential is expected.
+fn bearer_key(headers: &HeaderMap) -> Result<&str, ApiError> {
+    let value = headers
+        .get(header::AUTHORIZATION)
         .and_then(|v| v.to_str().ok())
-        .ok_or_else(|| ApiError::unauthorized(format!("missing header {name}")))
+        .ok_or_else(|| ApiError::unauthorized("missing Authorization header"))?;
+    let (scheme, credential) = value
+        .split_once(' ')
+        .ok_or_else(|| ApiError::unauthorized("malformed Authorization header"))?;
+    if !scheme.eq_ignore_ascii_case("bearer") || credential.is_empty() {
+        return Err(ApiError::unauthorized("malformed Authorization header"));
+    }
+    Ok(credential)
 }
 
 /// Per-IP rate limiting for the route groups (design §8). The client address
@@ -54,7 +56,13 @@ pub async fn auth_middleware(
     mut request: Request,
     next: Next,
 ) -> Response {
-    match authenticate(&state, &mut request).await {
+    // Extract the credential before any await: &Request is not Send
+    // (axum's Body is not Sync), so no request borrow may cross an await.
+    let api_key = match bearer_key(request.headers()) {
+        Ok(key) => key.to_string(),
+        Err(err) => return err.into_response(),
+    };
+    match authenticate(&state, &api_key).await {
         Ok(key_id) => {
             request.extensions_mut().insert(key_id);
             next.run(request).await
@@ -63,64 +71,10 @@ pub async fn auth_middleware(
     }
 }
 
-async fn authenticate(state: &AppState, request: &mut Request) -> Result<Uuid, ApiError> {
-    let (key_id, timestamp, nonce, signature_b64, alg) = {
-        let headers = request.headers();
-        (
-            Uuid::parse_str(header(headers, "x-lumenark-key-id")?)
-                .map_err(|_| ApiError::unauthorized("invalid key id"))?,
-            header(headers, "x-lumenark-timestamp")?.to_string(),
-            header(headers, "x-lumenark-nonce")?.to_string(),
-            header(headers, "x-lumenark-signature")?.to_string(),
-            Algorithm::parse(header(headers, "x-lumenark-alg")?)
-                .ok_or_else(|| ApiError::unauthorized("unsupported algorithm"))?,
-        )
-    };
-
-    let ts: i64 = timestamp
-        .parse()
-        .map_err(|_| ApiError::unauthorized("invalid timestamp"))?;
-    let now = Utc::now().timestamp();
-    if (now - ts).abs() > TIMESTAMP_WINDOW_SECS {
-        return Err(ApiError::unauthorized("timestamp outside allowed window"));
-    }
-
-    let method = request.method().as_str().to_string();
-    // The canonical path is the original request path, before router nesting
-    // strips the /api/v1 prefix (axum's OriginalUri extension; design §4).
-    let path = request
-        .extensions()
-        .get::<axum::extract::OriginalUri>()
-        .map(|original| original.0.path().to_string())
-        .unwrap_or_else(|| request.uri().path().to_string());
-
-    // Buffer the body for the body hash, then restore it for downstream.
-    let body = std::mem::replace(request.body_mut(), Body::empty());
-    let body_bytes = axum::body::to_bytes(body, state.max_body_bytes)
-        .await
-        .map_err(|_| ApiError::bad_request("body too large or unreadable"))?;
-    *request.body_mut() = Body::from(body_bytes.clone());
-
+async fn authenticate(state: &AppState, api_key: &str) -> Result<Uuid, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let key = db::find_device_key(&mut conn, key_id)
-        .await?
-        .ok_or_else(|| ApiError::unauthorized("unknown key"))?;
-    if key.revoked_at.is_some() {
-        return Err(ApiError::unauthorized("key revoked"));
-    }
-
-    // Replay protection: the nonce must be new for this key (design §4).
-    let nonce_expires = Utc::now() + Duration::seconds(TIMESTAMP_WINDOW_SECS * 2);
-    if !db::record_nonce(&mut conn, key_id, &nonce, nonce_expires).await? {
-        return Err(ApiError::unauthorized("replayed nonce"));
-    }
-
-    let message = canonical_string(alg, &method, &path, &timestamp, &nonce, &body_bytes);
-    let signature = BASE64
-        .decode(&signature_b64)
-        .map_err(|_| ApiError::unauthorized("invalid signature encoding"))?;
-    if !verify_signature(&key.public_key, message.as_bytes(), &signature)? {
-        return Err(ApiError::unauthorized("signature verification failed"));
-    }
-    Ok(key_id)
+    let key = identity::authenticate(&mut conn, api_key)
+        .await
+        .map_err(|_| ApiError::unauthorized("invalid or revoked API key"))?;
+    Ok(key.id)
 }

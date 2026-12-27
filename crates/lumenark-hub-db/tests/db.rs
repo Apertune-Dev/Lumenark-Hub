@@ -23,7 +23,8 @@ async fn fresh_database_migrates_and_stores_keys(pool: PgPool) {
     assert_eq!(keys.len(), 1);
     assert_eq!(keys[0].id, key);
     assert_eq!(keys[0].user_id, user);
-    assert_eq!(keys[0].public_key, vec![7u8; 32]);
+    assert_eq!(keys[0].public_key, Some(vec![7u8; 32]));
+    assert!(keys[0].key_hash.is_none());
     assert_eq!(keys[0].label, "test-device");
     assert_eq!(keys[0].algorithm, "ed25519-v1");
     assert!(keys[0].revoked_at.is_none());
@@ -110,7 +111,7 @@ async fn bearer_keys_register_and_lookup_by_hash(pool: PgPool) {
         .await
         .unwrap();
     let old = find_device_key(&mut conn, old_key).await.unwrap().unwrap();
-    assert_eq!(old.public_key, vec![7u8; 32]);
+    assert_eq!(old.public_key, Some(vec![7u8; 32]));
     let old_hash: Option<Vec<u8>> =
         sqlx::query_scalar("SELECT key_hash FROM device_keys WHERE id = $1")
             .bind(old_key)

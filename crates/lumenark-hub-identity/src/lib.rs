@@ -1,10 +1,10 @@
 //! Identity workflows: enrollment, pairing, recovery, revocation, and
-//! signature verification (M1 design §5–§7). Multi-step workflows run in
-//! transactions; the HTTP layer (API slice) maps these errors to status codes.
+//! bearer API key authentication (M1 design §5–§7, M3.5/ADR-012). Multi-step
+//! workflows run in transactions; the HTTP layer (API slice) maps these
+//! errors to status codes.
 
 use chrono::{Duration, Utc};
-use ed25519_dalek::{Signature, VerifyingKey};
-use lumenark_hub_core::{Algorithm, crockford, sha256_bytes};
+use lumenark_hub_core::{crockford, from_hex, sha256_bytes};
 use lumenark_hub_db as db;
 use sqlx::{Connection, PgConnection};
 use uuid::Uuid;
@@ -32,10 +32,8 @@ pub enum IdentityError {
     KeyRevoked,
     #[error("action forbidden for this key")]
     Forbidden,
-    #[error("invalid public key")]
-    InvalidPublicKey,
-    #[error("invalid signature")]
-    InvalidSignature,
+    #[error("invalid API key")]
+    InvalidApiKey,
     #[error(transparent)]
     Database(#[from] sqlx::Error),
 }
@@ -76,32 +74,37 @@ pub async fn require_active_key(
     Ok(row)
 }
 
-fn check_public_key(public_key: &[u8]) -> Result<(), IdentityError> {
-    if public_key.len() != 32 {
-        return Err(IdentityError::InvalidPublicKey);
-    }
-    Ok(())
+/// Validate an API key: exactly 64 hex characters decoding to 32 bytes
+/// (256 bits, M3.5 design §2). Returns the decoded key bytes.
+pub fn check_api_key(api_key: &str) -> Result<[u8; 32], IdentityError> {
+    let bytes = from_hex(api_key).ok_or(IdentityError::InvalidApiKey)?;
+    bytes.try_into().map_err(|_| IdentityError::InvalidApiKey)
+}
+
+/// The stored credential for an API key: SHA-256 of the decoded key bytes.
+fn api_key_hash(api_key: &[u8; 32]) -> [u8; 32] {
+    sha256_bytes(api_key)
 }
 
 /// Enroll the first owner. Open only while no user exists (design §5);
 /// returns the one-time recovery code (design §7).
 pub async fn enroll(
     conn: &mut PgConnection,
-    public_key: &[u8],
+    api_key: &str,
     label: &str,
 ) -> Result<Enrollment, IdentityError> {
-    check_public_key(public_key)?;
+    let key_bytes = check_api_key(api_key)?;
     let mut tx = conn.begin().await?;
     if db::count_users(&mut tx).await? != 0 {
         return Err(IdentityError::AlreadyEnrolled);
     }
     let user_id = db::create_user(&mut tx).await?;
-    let key_id = db::add_device_key(
+    let key_id = db::add_device_key_with_hash(
         &mut tx,
         user_id,
-        public_key,
+        &api_key_hash(&key_bytes),
         label,
-        Algorithm::Ed25519V1.as_str(),
+        "bearer-v1",
     )
     .await?;
     let recovery_code = generate_code::<RECOVERY_CODE_BYTES>();
@@ -142,10 +145,10 @@ pub async fn create_pairing_code(
 pub async fn redeem_pairing_code(
     conn: &mut PgConnection,
     code: &str,
-    public_key: &[u8],
+    api_key: &str,
     label: &str,
 ) -> Result<Uuid, IdentityError> {
-    check_public_key(public_key)?;
+    let key_bytes = check_api_key(api_key)?;
     let mut tx = conn.begin().await?;
     let row = db::find_pairing_code(&mut tx, &code_hash(code))
         .await?
@@ -164,12 +167,12 @@ pub async fn redeem_pairing_code(
     if !db::claim_pairing_code(&mut tx, row.id).await? {
         return Err(IdentityError::InvalidPairingCode);
     }
-    let key_id = db::add_device_key(
+    let key_id = db::add_device_key_with_hash(
         &mut tx,
         row.user_id,
-        public_key,
+        &api_key_hash(&key_bytes),
         label,
-        Algorithm::Ed25519V1.as_str(),
+        "bearer-v1",
     )
     .await?;
     db::record_audit(&mut tx, Some(key_id), "pair", Some(row.user_id)).await?;
@@ -220,22 +223,22 @@ pub async fn revoke_key(
 pub async fn recover(
     conn: &mut PgConnection,
     code: &str,
-    new_public_key: &[u8],
+    api_key: &str,
     label: &str,
 ) -> Result<Uuid, IdentityError> {
-    check_public_key(new_public_key)?;
+    let key_bytes = check_api_key(api_key)?;
     let mut tx = conn.begin().await?;
     let row = db::find_active_recovery_code(&mut tx, &code_hash(code))
         .await?
         .ok_or(IdentityError::InvalidRecoveryCode)?;
     db::mark_recovery_code_used(&mut tx, row.id).await?;
     db::revoke_all_keys_of_user(&mut tx, row.user_id).await?;
-    let key_id = db::add_device_key(
+    let key_id = db::add_device_key_with_hash(
         &mut tx,
         row.user_id,
-        new_public_key,
+        &api_key_hash(&key_bytes),
         label,
-        Algorithm::Ed25519V1.as_str(),
+        "bearer-v1",
     )
     .await?;
     db::record_audit(&mut tx, Some(key_id), "recover", Some(row.user_id)).await?;
@@ -243,24 +246,19 @@ pub async fn recover(
     Ok(key_id)
 }
 
-/// Verify an ed25519-v1 signature over a canonical string (design §4).
-/// Returns Ok(false) for a well-formed but non-matching signature, and Err
-/// for malformed keys or signatures.
-pub fn verify_signature(
-    public_key: &[u8],
-    message: &[u8],
-    signature: &[u8],
-) -> Result<bool, IdentityError> {
-    let key_bytes: &[u8; 32] = public_key
-        .try_into()
-        .map_err(|_| IdentityError::InvalidPublicKey)?;
-    let verifying_key =
-        VerifyingKey::from_bytes(key_bytes).map_err(|_| IdentityError::InvalidPublicKey)?;
-    let sig_bytes: &[u8; 64] = signature
-        .try_into()
-        .map_err(|_| IdentityError::InvalidSignature)?;
-    // ed25519 3.x `from_bytes` is infallible; canonical-scalar validation
-    // happens in `verify_strict` below.
-    let sig = Signature::from_bytes(sig_bytes);
-    Ok(verifying_key.verify_strict(message, &sig).is_ok())
+/// Authenticate a bearer API key (M3.5 design §5): validate the format,
+/// hash it, look the hash up, and reject revoked keys. Returns the key row
+/// for the middleware to attach as the request's key id.
+pub async fn authenticate(
+    conn: &mut PgConnection,
+    api_key: &str,
+) -> Result<db::DeviceKeyAuthRow, IdentityError> {
+    let key_bytes = check_api_key(api_key)?;
+    let row = db::find_device_key_by_hash(conn, &api_key_hash(&key_bytes))
+        .await?
+        .ok_or(IdentityError::KeyNotFound)?;
+    if row.revoked_at.is_some() {
+        return Err(IdentityError::KeyRevoked);
+    }
+    Ok(row)
 }

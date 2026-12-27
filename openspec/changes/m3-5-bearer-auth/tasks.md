@@ -23,17 +23,17 @@ unittests) must be green before each PR.
 
 ## Identity crate
 
-- [ ] `check_api_key` (64 hex chars → 32 bytes), `authenticate()` replacing
+- [x] `check_api_key` (64 hex chars → 32 bytes), `authenticate()` replacing
   `verify_signature()`, enroll/pair/recover registering key hashes with
-  algorithm `bearer-v1`; ed25519-dalek import removed (design §5). Lands in
+  algorithm `bearer-v1`; ed25519-dalek import removed (design §5). Landed in
   the auth-switch slice together with the HTTP layer (see note below).
 
 ## HTTP layer
 
-- [ ] Auth middleware: `Authorization: Bearer` parsing + hash verification,
+- [x] Auth middleware: `Authorization: Bearer` parsing + hash verification,
   `Extension(key_id)` unchanged for handlers; `X-Lumenark-*` headers,
   canonical strings, timestamp/nonce tracking deleted (design §6)
-- [ ] Request shapes: enroll/pair/recover accept `{"api_key", "label"}`
+- [x] Request shapes: enroll/pair/recover accept `{"api_key", "label"}`
   (design §7)
 
 ## Apply replan (2026-12-27): the auth switch is atomic
@@ -64,10 +64,10 @@ the middleware and identity crate. The apply therefore runs as four slices:
 
 ## Tests & docs
 
-- [ ] Test suite migrated to bearer helpers (`TestClient.api_key`,
+- [x] Test suite migrated to bearer helpers (`TestClient.api_key`,
   `pair_second_key`, `foreign_client`); `tests/http.rs` auth cases rewritten
   (missing/malformed/unknown/revoked → 401; public routes open) — slice 2
-- [ ] All 74 existing tests green through the migrated helpers — slice 2
+- [x] All 74 existing tests green through the migrated helpers — slice 2
 - [ ] `docs/api.md` authentication section + "Trying it locally" rewritten
   (bearer header, curl examples, no signing) — slice 4
 - [ ] Live smoke test re-run with `Authorization: Bearer` curl calls — slice 4

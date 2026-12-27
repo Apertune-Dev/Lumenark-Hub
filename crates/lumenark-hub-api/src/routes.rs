@@ -21,8 +21,8 @@ use crate::error::ApiError;
 
 #[derive(Deserialize)]
 pub struct KeyRequest {
-    /// Hex-encoded 32-byte ed25519 public key.
-    public_key: String,
+    /// Client-generated API key: 64 hex characters (32 bytes, M3.5/ADR-012).
+    api_key: String,
     #[serde(default)]
     label: String,
 }
@@ -30,7 +30,7 @@ pub struct KeyRequest {
 #[derive(Deserialize)]
 pub struct PairRequest {
     code: String,
-    public_key: String,
+    api_key: String,
     #[serde(default)]
     label: String,
 }
@@ -38,7 +38,7 @@ pub struct PairRequest {
 #[derive(Deserialize)]
 pub struct RecoverRequest {
     code: String,
-    public_key: String,
+    api_key: String,
     #[serde(default)]
     label: String,
 }
@@ -73,12 +73,6 @@ pub struct KeyIdResponse {
 
 const RECOVERY_WARNING: &str = "Store this recovery code offline now; it is shown only \
      once. Losing all device keys without it locks you out (identity spec).";
-
-fn decode_public_key(hex: &str) -> Result<Vec<u8>, ApiError> {
-    lumenark_hub_core::from_hex(hex)
-        .filter(|bytes| bytes.len() == 32)
-        .ok_or_else(|| ApiError::bad_request("public_key must be 32 bytes, hex-encoded"))
-}
 
 // ---------------------------------------------------------------------------
 // M2 owner endpoints (design §3–§4)
@@ -271,9 +265,8 @@ async fn enroll(
     State(state): State<AppState>,
     Json(req): Json<KeyRequest>,
 ) -> Result<Json<EnrollResponse>, ApiError> {
-    let public_key = decode_public_key(&req.public_key)?;
     let mut conn = state.pool.acquire().await?;
-    let enrollment = identity::enroll(&mut conn, &public_key, &req.label).await?;
+    let enrollment = identity::enroll(&mut conn, &req.api_key, &req.label).await?;
     Ok(Json(EnrollResponse {
         user_id: enrollment.user_id,
         key_id: enrollment.key_id,
@@ -286,10 +279,9 @@ async fn pair(
     State(state): State<AppState>,
     Json(req): Json<PairRequest>,
 ) -> Result<Json<KeyIdResponse>, ApiError> {
-    let public_key = decode_public_key(&req.public_key)?;
     let mut conn = state.pool.acquire().await?;
     let key_id =
-        identity::redeem_pairing_code(&mut conn, &req.code, &public_key, &req.label).await?;
+        identity::redeem_pairing_code(&mut conn, &req.code, &req.api_key, &req.label).await?;
     Ok(Json(KeyIdResponse { key_id }))
 }
 
@@ -297,9 +289,8 @@ async fn recover(
     State(state): State<AppState>,
     Json(req): Json<RecoverRequest>,
 ) -> Result<Json<KeyIdResponse>, ApiError> {
-    let public_key = decode_public_key(&req.public_key)?;
     let mut conn = state.pool.acquire().await?;
-    let key_id = identity::recover(&mut conn, &req.code, &public_key, &req.label).await?;
+    let key_id = identity::recover(&mut conn, &req.code, &req.api_key, &req.label).await?;
     Ok(Json(KeyIdResponse { key_id }))
 }
 

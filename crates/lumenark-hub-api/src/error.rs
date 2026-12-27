@@ -77,9 +77,7 @@ impl From<IdentityError> for ApiError {
             IdentityError::KeyRevoked | IdentityError::Forbidden => {
                 ApiError::new(StatusCode::FORBIDDEN, "forbidden", err.to_string())
             }
-            IdentityError::InvalidPublicKey | IdentityError::InvalidSignature => {
-                ApiError::bad_request(err.to_string())
-            }
+            IdentityError::InvalidApiKey => ApiError::bad_request(err.to_string()),
             IdentityError::Database(err) => {
                 eprintln!("lumenark-hub: database error: {err}");
                 ApiError::internal("database error")

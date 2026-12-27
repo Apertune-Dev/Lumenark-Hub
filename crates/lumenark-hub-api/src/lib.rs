@@ -1,6 +1,6 @@
-//! HTTP API for Lumenark Hub (M1 design §2, §4, §8; M2 design §3–§4): axum
-//! routers, the ed25519-v1 signed-request auth middleware, rate limiting,
-//! and the JSON error format.
+//! HTTP API for Lumenark Hub (M1 design §2, §8; M2 design §3–§4; M3.5/ADR-012):
+//! axum routers, the bearer API key auth middleware, rate limiting, and the
+//! JSON error format.
 
 pub mod auth;
 pub mod error;
@@ -29,9 +29,6 @@ pub struct AppState {
     /// Maximum accepted rendition upload size in bytes
     /// (`HUB_MAX_RENDITION_BYTES`).
     pub max_rendition_bytes: usize,
-    /// Maximum request body the auth middleware buffers for hashing; must
-    /// fit the largest rendition upload plus slack (M1 design §4).
-    pub max_body_bytes: usize,
     /// Gallery grid page size (`HUB_GALLERY_PAGE_SIZE`).
     pub gallery_page_size: usize,
 }
@@ -57,7 +54,6 @@ impl AppState {
             )),
             store,
             max_rendition_bytes,
-            max_body_bytes: max_rendition_bytes.saturating_add(1024 * 1024),
             gallery_page_size: 100,
         }
     }

@@ -26,11 +26,16 @@ pub async fn migrate(pool: &PgPool) -> Result<(), sqlx::migrate::MigrateError> {
 }
 
 /// A row of `device_keys`.
+///
+/// M3.5 (ADR-012): `public_key` is `None` for bearer keys (registered by
+/// `key_hash` only) and `Some` for signing-era rows; `key_hash` is the
+/// SHA-256 of the client-generated API key (`None` for signing-era rows).
 #[derive(Debug, FromRow)]
 pub struct DeviceKeyRow {
     pub id: Uuid,
     pub user_id: Uuid,
-    pub public_key: Vec<u8>,
+    pub public_key: Option<Vec<u8>>,
+    pub key_hash: Option<Vec<u8>>,
     pub label: String,
     pub algorithm: String,
     pub created_at: DateTime<Utc>,
@@ -100,7 +105,7 @@ pub async fn list_device_keys(
     user_id: Uuid,
 ) -> Result<Vec<DeviceKeyRow>, sqlx::Error> {
     sqlx::query_as::<_, DeviceKeyRow>(
-        "SELECT id, user_id, public_key, label, algorithm, created_at, revoked_at
+        "SELECT id, user_id, public_key, key_hash, label, algorithm, created_at, revoked_at
          FROM device_keys WHERE user_id = $1 ORDER BY created_at",
     )
     .bind(user_id)
@@ -114,7 +119,7 @@ pub async fn find_device_key(
     key_id: Uuid,
 ) -> Result<Option<DeviceKeyRow>, sqlx::Error> {
     sqlx::query_as::<_, DeviceKeyRow>(
-        "SELECT id, user_id, public_key, label, algorithm, created_at, revoked_at
+        "SELECT id, user_id, public_key, key_hash, label, algorithm, created_at, revoked_at
          FROM device_keys WHERE id = $1",
     )
     .bind(key_id)
