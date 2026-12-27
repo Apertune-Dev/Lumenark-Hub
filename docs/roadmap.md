@@ -106,11 +106,11 @@ the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
-- M1–M10 are complete on `main`; all OpenSpec changes are archived. One follow-up
-  remains outside the repo: the owner still needs to flip the
-  `ghcr.io/apertune-dev/lumenark-hub` package visibility to public in org package
-  settings so the release dry run's image pull can be verified and the throwaway
-  `0.0.0-rc.1` image deleted (noted in the archived change's tasks.md). Explicitly
+- M1–M10 are complete on `main`; all OpenSpec changes are archived. The release
+  dry run is fully verified (image pushed, public pull succeeded, NOTICE
+  confirmed inside the image); the throwaway `0.0.0-rc.1` image remains in ghcr
+  by owner decision (it is the package's only version — deleting the whole
+  package is safe and it is recreated on the first real tag). Explicitly
   deferred (archived M6 and M7 changes, "Deferred" sections): built-in TLS
   termination (decided against, OQ-14), Hub-to-hub federation, mobile apps,
   telemetry, WebSocket transport. (Registry publishing / CI release pipelines and
