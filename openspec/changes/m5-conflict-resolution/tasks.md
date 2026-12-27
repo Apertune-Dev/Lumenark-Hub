@@ -28,14 +28,14 @@ same slice — do not split the push-marker behavior from its test migration.
 
 ## Slice 2 — Outcome-report endpoint + project audit view
 
-- [ ] `POST /api/v1/projects/{id}/resolutions`: members only; body
+- [x] `POST /api/v1/projects/{id}/resolutions`: members only; body
   `{record_id, field?, outcome?, base_cursor?}` with outcome ∈ `load_from_server` |
   `stay_out_of_sync` (`overwrite` rejected → 400); authorization before validation;
   writes `conflict.resolve` audit entry (design §3–§4) → 204
-- [ ] `GET /api/v1/projects/{id}/audit`: members only; uses `list_project_audit`;
+- [x] `GET /api/v1/projects/{id}/audit`: members only; uses `list_project_audit`;
   same row shape as the global audit endpoint (open point 1 — confirm before
   implementing if vetoed)
-- [ ] api tests: report endpoint validation matrix (bad outcome, bad field length,
+- [x] api tests: report endpoint validation matrix (bad outcome, bad field length,
   non-member 404, missing project 404); audit entries for both outcomes with
   attribution; project audit view lists detections + resolutions for members, 404 for
   non-members; report endpoint creates no change records (pull log unchanged)
