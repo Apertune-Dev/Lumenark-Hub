@@ -1,14 +1,15 @@
 # Lumenark Hub
 
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-M1%20%26%20M2%20%26%20M3%20complete-lightgrey.svg)](docs/roadmap.md)
+[![Status](https://img.shields.io/badge/status-M1–M3.5%20complete-lightgrey.svg)](docs/roadmap.md)
 
 **Self-hosted companion server for [Lumenark](https://github.com/Apertune-Dev/Lumenark)** —
 web galleries, permission-based share links, and offline-first collaboration sync between
 Lumenark applications.
 
-> **Status:** M1 (core server & identity), M2 (web gallery), and M3 (sharing) are
-> implemented and tested; M4–M6 are planned. See [docs/roadmap.md](docs/roadmap.md).
+> **Status:** M1 (core server & identity), M2 (web gallery), M3 (sharing), and
+> M3.5 (bearer API key auth) are implemented and tested; M4–M6 are planned. See
+> [docs/roadmap.md](docs/roadmap.md).
 
 ## Highlights
 
@@ -21,7 +22,7 @@ Lumenark applications.
 - **Collaboration API** — shared projects that other Lumenark applications can edit, with
   edits synced over the network to every allowed user
 - **Lightweight key-based identity** — each Lumenark application generates its own
-  cryptographic key; no passwords, no email accounts
+  random API key (bearer credential, ADR-012); no passwords, no email accounts
 - **Offline-first sync** — all changes are written to local storage first and synced when
   the network allows; when sync conflicts occur, the Lumenark user confirms per item or in
   bulk whether to overwrite the server, stay out of sync, or load the server version

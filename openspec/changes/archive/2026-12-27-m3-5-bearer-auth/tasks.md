@@ -69,9 +69,10 @@ the middleware and identity crate. The apply therefore runs as four slices:
   `pair_second_key`, `foreign_client`); `tests/http.rs` auth cases rewritten
   (missing/malformed/unknown/revoked → 401; public routes open) — slice 2
 - [x] All 74 existing tests green through the migrated helpers — slice 2
-- [ ] `docs/api.md` authentication section + "Trying it locally" rewritten
+- [x] `docs/api.md` authentication section + "Trying it locally" rewritten
   (bearer header, curl examples, no signing) — slice 4
-- [ ] Live smoke test re-run with `Authorization: Bearer` curl calls — slice 4
-- [ ] All five checks green; change archived to
-  `openspec/changes/archive/<date>-m3-5-bearer-auth/` and roadmap M3.5 row set
-  to Done — slice 4
+- [x] Live smoke test re-run with `Authorization: Bearer` curl calls — slice 4
+  (passed end to end against the real binary)
+- [x] All five checks green; change archived to
+  `openspec/changes/archive/2026-12-27-m3-5-bearer-auth/` and roadmap M3.5 row
+  set to Done — slice 4
