@@ -214,3 +214,35 @@ async fn grid_paginates(pool: PgPool) {
     let html = body_text(response).await;
     assert_eq!(html.matches("<li>").count(), 1);
 }
+
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn comment_form_textarea_is_closed_before_the_submit_button(pool: PgPool) {
+    // Regression test: maud renders a trailing `;` as a void element (no
+    // closing tag). `textarea` is not void in HTML, so an unclosed box
+    // swallows the submit button as text and visitors cannot comment.
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "Trips").await;
+    let photo = create_photo(&client, collection, "Sunset").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (_share_id, token) = create_share(&client, collection, "comment").await;
+
+    let request = Request::get(format!("/s/{token}/photos/{photo}"))
+        .body(Body::empty())
+        .unwrap();
+    let response = client.send(request).await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let html = body_text(response).await;
+
+    // The textarea must be explicitly closed...
+    let open = html
+        .find("<textarea")
+        .expect("comment form textarea present");
+    let close = html.find("</textarea>").expect("textarea must be closed");
+    assert!(close > open, "closing tag must follow the opening tag");
+    // ...and the submit button must come after it, not inside the box.
+    let button = html.find("Post comment").expect("submit button present");
+    assert!(
+        button > close,
+        "submit button must render after the closed textarea, not inside it"
+    );
+}
