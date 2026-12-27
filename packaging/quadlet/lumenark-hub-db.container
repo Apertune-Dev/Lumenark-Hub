@@ -1,0 +1,27 @@
+# Lumenark Hub PostgreSQL (M6 slice 4; mirrors the compose db service).
+# The hub unit Requires/After this unit; if the database is not yet
+# accepting connections the hub exits and systemd restarts it (Restart=always)
+# until the database is ready.
+[Unit]
+Description=Lumenark Hub PostgreSQL
+
+[Container]
+ContainerName=lumenark-hub-db
+Image=docker.io/library/postgres:16
+Environment=POSTGRES_USER=hub
+Environment=POSTGRES_PASSWORD=hub
+Environment=POSTGRES_DB=lumenark_hub
+Volume=lumenark-hub-db:/var/lib/postgresql/data:Z
+Network=lumenark-hub.network
+HealthCmd=pg_isready -U hub -d lumenark_hub
+HealthInterval=5s
+HealthTimeout=3s
+HealthRetries=12
+# Not published: only the hub container reaches the database.
+
+[Service]
+Restart=always
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target
