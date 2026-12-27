@@ -285,6 +285,12 @@ sudoedit /etc/lumenark-hub/hub.env
 sudo systemctl enable --now lumenark-hub
 ```
 
+The `out/` names above are what `scripts/build-packages.sh` produces locally.
+Assets downloaded from a GitHub release page show `.` instead of `~` in the
+filename (GitHub sanitizes `~` on upload — for this release the .deb downloads
+as `lumenark-hub_0.1.1.alpha1_amd64.deb`); the package's internal version is
+unchanged, so the install commands work the same with the downloaded name.
+
 The package creates the `hub` system user and enables the unit but does
 **not** start it — the example `hub.env` must be edited first. The unit
 reads `EnvironmentFile=/etc/lumenark-hub/hub.env`, runs
