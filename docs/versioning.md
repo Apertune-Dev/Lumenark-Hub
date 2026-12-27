@@ -82,7 +82,11 @@ for both the `.deb` and the `.rpm`): RPM `Version` cannot contain `-` at all,
 and in Debian a hyphen would split off a revision that sorts *after* the final
 release. The `~` form sorts before the final release in both dpkg and rpm, so
 upgrades from a pre-release to the final work. `hub_version` and the container
-image tag keep the full identifier (`0.1.1-alpha1`). The release
+image tag keep the full identifier (`0.1.1-alpha1`). GitHub sanitizes `~` to
+`.` in release asset *filenames* on upload (observed on the v0.1.1-alpha1
+release: the .deb downloads as `lumenark-hub_0.1.1.alpha1_amd64.deb`), while
+the packages' internal `Version` fields keep the `~` form and local builds via
+`scripts/build-packages.sh` produce the `~` filenames. The release
 pipeline (`.github/workflows/release.yml`) runs the project's checks on the
 tagged commit and publishes only when they pass; packages are built by
 `scripts/build-packages.sh`, the same script operators can run locally, and the
