@@ -161,3 +161,43 @@ guest values are per-author annotations and never overwrite the owner's own
 `429 rate_limited` when exceeded) and audit-logged (`comment.add`,
 `rating.set`, `color_tag.set`, guest actor = null). Unknown photos or
 photos outside the share's collection return `404`.
+
+## Guest sessions & contribution lifecycle (M3)
+
+The first contribution under a display name claims it for that share and
+issues a **guest session cookie**: `Set-Cookie: lumenark_guest=<hex>;
+HttpOnly; SameSite=Lax; Path=/s/{token}` (no `Expires` — browser-session
+lifetime; only the SHA-256 hash of the secret is stored). Later
+contributions under a claimed name must present the matching cookie:
+
+| Situation | Result |
+|---|---|
+| Claimed name, no cookie | `403 author_claimed` |
+| Cookie present, `author_name` differs from the session's | `403 author_mismatch` |
+| Unknown/garbage cookie value | `403 invalid_session` |
+| Edit/delete without any cookie | `403 session_required` |
+
+Session enforcement follows the share's **current** expiration (the share
+middleware runs first): an owner `PATCH` that extends the expiration revives
+existing sessions; an expired share answers `410 share_expired` regardless of
+cookies.
+
+| Method & path | Tier required | Body | Result |
+|---|---|---|---|
+| `POST /s/{token}/photos/{photo_id}/comments/{comment_id}/edit` | `comment` or `comment+rate` | `{"body"}` | `200 {"id", "revision"}` — own comments only, revision + 1, author/`created_at` preserved; tombstoned comments → `404` |
+| `POST /s/{token}/photos/{photo_id}/comments/{comment_id}/delete` | `comment` or `comment+rate` | — | `200 {"id", "deleted": true}` — own comments only; sets the tombstone flag (recoverable by the owner) |
+| `POST /s/{token}/photos/{photo_id}/ratings/{rating_id}/delete` | `comment+rate` | — | `200 {"id", "deleted": true}` — own ratings only; sets the `hidden` flag |
+| `POST /s/{token}/photos/{photo_id}/color-tags/{tag_id}/delete` | `comment+rate` | — | `200 {"id", "deleted": true}` — own color tags only; sets the `hidden` flag |
+
+All lifecycle routes are POST so no-JS HTML forms can use them. Editing a
+rating or color tag is re-POSTing to the create endpoint with the session
+cookie (the upsert increments the revision). **Response shape:** form-encoded
+requests get `303 See Other` with `Location` back to the detail page (the
+no-JS browser flow); JSON requests keep the JSON responses above. Deletes are
+tombstones/hidden flags, never hard deletes; hidden and tombstoned rows are
+excluded from gallery rendering and from `contribution_counts`. Re-POSTing a
+rating/color tag after deleting it does not revive the hidden row — only the
+owner can unhide (moderation, M3 slice 4). Guest lifecycle actions are
+audit-logged (`comment.edit`, `comment.delete`, `rating.delete`,
+`color_tag.delete`, guest actor = null). The detail page renders edit/delete
+forms only on the session author's own comments.

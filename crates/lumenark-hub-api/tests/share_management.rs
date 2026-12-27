@@ -26,6 +26,7 @@ async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
+    let ann_cookie = guest_cookie(&response).expect("first contribution issues a session");
     let response = post_json(
         &client,
         &format!("{base}/ratings"),
@@ -62,10 +63,11 @@ async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let response = post_json(
+    let response = post_json_cookie(
         &client,
         &format!("{base}/ratings"),
         r#"{"author_name":"Ann","value":4}"#,
+        Some(&ann_cookie),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -163,17 +165,20 @@ async fn share_list_includes_visible_contribution_counts(pool: PgPool) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::CREATED);
-    let response = post_json(
+    let ann_cookie = guest_cookie(&response).expect("first contribution issues a session");
+    let response = post_json_cookie(
         &client,
         &format!("{base}/ratings"),
         r#"{"author_name":"Ann","value":5}"#,
+        Some(&ann_cookie),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let response = post_json(
+    let response = post_json_cookie(
         &client,
         &format!("{base}/color-tags"),
         r#"{"author_name":"Ann","color":"blue"}"#,
+        Some(&ann_cookie),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);

@@ -342,3 +342,71 @@ pub async fn post_form(client: &TestClient, path: &str, body: &str) -> Response<
         .unwrap();
     client.send(request).await
 }
+
+/// Extract the `lumenark_guest` cookie value from a response's Set-Cookie
+/// header (guest session issuance, M3 design §3).
+pub fn guest_cookie(response: &Response<Body>) -> Option<String> {
+    response
+        .headers()
+        .get(axum::http::header::SET_COOKIE)?
+        .to_str()
+        .ok()?
+        .split(';')
+        .next()?
+        .strip_prefix("lumenark_guest=")
+        .map(str::to_string)
+}
+
+/// POST a contribution payload as JSON with an optional guest session cookie.
+pub async fn post_json_cookie(
+    client: &TestClient,
+    path: &str,
+    body: &str,
+    cookie: Option<&str>,
+) -> Response<Body> {
+    let mut builder =
+        Request::post(path).header(axum::http::header::CONTENT_TYPE, "application/json");
+    if let Some(cookie) = cookie {
+        builder = builder.header(
+            axum::http::header::COOKIE,
+            format!("lumenark_guest={cookie}"),
+        );
+    }
+    let request = builder.body(Body::from(body.to_string())).unwrap();
+    client.send(request).await
+}
+
+/// POST a contribution payload as a browser form with an optional guest
+/// session cookie.
+pub async fn post_form_cookie(
+    client: &TestClient,
+    path: &str,
+    body: &str,
+    cookie: Option<&str>,
+) -> Response<Body> {
+    let mut builder = Request::post(path).header(
+        axum::http::header::CONTENT_TYPE,
+        "application/x-www-form-urlencoded",
+    );
+    if let Some(cookie) = cookie {
+        builder = builder.header(
+            axum::http::header::COOKIE,
+            format!("lumenark_guest={cookie}"),
+        );
+    }
+    let request = builder.body(Body::from(body.to_string())).unwrap();
+    client.send(request).await
+}
+
+/// GET a gallery page with an optional guest session cookie.
+pub async fn get_cookie(client: &TestClient, path: &str, cookie: Option<&str>) -> Response<Body> {
+    let mut builder = Request::get(path);
+    if let Some(cookie) = cookie {
+        builder = builder.header(
+            axum::http::header::COOKIE,
+            format!("lumenark_guest={cookie}"),
+        );
+    }
+    let request = builder.body(Body::empty()).unwrap();
+    client.send(request).await
+}

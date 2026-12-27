@@ -99,6 +99,8 @@ async fn comment_plus_rate_allows_everything_and_upserts(pool: PgPool) {
     let base = format!("/s/{token}/photos/{photo}");
 
     // Rating insert, then update: same author upserts, revision increments.
+    // The first contribution claims the display name and issues a guest
+    // session cookie (M3 design §3); later posts must present it.
     let response = post_json(
         &client,
         &format!("{base}/ratings"),
@@ -106,14 +108,16 @@ async fn comment_plus_rate_allows_everything_and_upserts(pool: PgPool) {
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
+    let ann_cookie = guest_cookie(&response).expect("first contribution issues a session");
     let json = body_json(response).await;
     assert_eq!(json["value"].as_i64().unwrap(), 4);
     assert_eq!(json["revision"].as_i64().unwrap(), 1);
 
-    let response = post_json(
+    let response = post_json_cookie(
         &client,
         &format!("{base}/ratings"),
         r#"{"author_name":"Ann","value":5}"#,
+        Some(&ann_cookie),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
@@ -132,20 +136,22 @@ async fn comment_plus_rate_allows_everything_and_upserts(pool: PgPool) {
     let json = body_json(response).await;
     assert_eq!(json["revision"].as_i64().unwrap(), 1);
 
-    // Color tag insert + update.
-    let response = post_json(
+    // Color tag insert + update (Ann's session cookie required).
+    let response = post_json_cookie(
         &client,
         &format!("{base}/color-tags"),
         r#"{"author_name":"Ann","color":"blue"}"#,
+        Some(&ann_cookie),
     )
     .await;
     assert_eq!(response.status(), StatusCode::OK);
     let json = body_json(response).await;
     assert_eq!(json["color"].as_str().unwrap(), "blue");
-    let response = post_json(
+    let response = post_json_cookie(
         &client,
         &format!("{base}/color-tags"),
         r#"{"author_name":"Ann","color":"red"}"#,
+        Some(&ann_cookie),
     )
     .await;
     let json = body_json(response).await;
@@ -198,21 +204,32 @@ async fn browser_form_posts_work_and_thread_renders(pool: PgPool) {
     let base = format!("/s/{token}/photos/{photo}");
 
     // Browser-style form post (urlencoded), no JavaScript involved.
+    // Form posts redirect back to the detail page (303, M3 design §4) and
+    // the first one issues the guest session cookie.
     let response = post_form(
         &client,
         &format!("{base}/comments"),
         "author_name=Ann+Lee&body=Beautiful+shot",
     )
     .await;
-    assert_eq!(response.status(), StatusCode::CREATED);
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
+    assert_eq!(
+        response
+            .headers()
+            .get(axum::http::header::LOCATION)
+            .unwrap(),
+        &format!("/s/{token}/photos/{photo}")
+    );
+    let ann_cookie = guest_cookie(&response).expect("first contribution issues a session");
 
-    let response = post_form(
+    let response = post_form_cookie(
         &client,
         &format!("{base}/ratings"),
         "author_name=Ann+Lee&value=5",
+        Some(&ann_cookie),
     )
     .await;
-    assert_eq!(response.status(), StatusCode::OK);
+    assert_eq!(response.status(), StatusCode::SEE_OTHER);
 
     // The detail page renders the thread and the tier-gated forms.
     let request = Request::get(format!("/s/{token}/photos/{photo}"))
@@ -238,7 +255,9 @@ async fn contribution_rate_limit_returns_429(pool: PgPool) {
 
     let mut statuses = Vec::new();
     for i in 0..4 {
-        let body = format!(r#"{{"author_name":"Ann","body":"c{i}"}}"#);
+        // Distinct display names: each post is a fresh name claim, so only
+        // the rate limiter (not name claiming) can reject them.
+        let body = format!(r#"{{"author_name":"Ann{i}","body":"c{i}"}}"#);
         statuses.push(post_json(&client, &path, &body).await.status());
     }
     assert!(
