@@ -9,16 +9,16 @@ from its test migration.
 
 ## Slice 1 — Schema & db layer
 
-- [ ] Migration `20261227000106_m4_collaboration.sql` exactly per design §1 (append-only;
+- [x] Migration `20261227000106_m4_collaboration.sql` exactly per design §1 (append-only;
   `ALTER TABLE users ADD COLUMN display_name`; projects, project_collaborators,
   project_invite_codes, project_changes, file_requests + indexes)
-- [ ] db crate: row types + query functions (projects CRUD + settings, collaborator
+- [x] db crate: row types + query functions (projects CRUD + settings, collaborator
   add/list/remove + membership check, invite code create/redeem (hashed, single-use,
   attempt-limited), change insert with dedup + pull-since-cursor + conflict-lookup
   queries, file-request status transitions), all taking `&mut PgConnection`
-- [ ] db tests: constraints, dedup on change ID, cursor pagination, conflict-lookup
+- [x] db tests: constraints, dedup on change ID, cursor pagination, conflict-lookup
   semantics, invite single-use/expiry, membership revocation
-- [ ] `cargo clean -p lumenark-hub-db` after adding the migration (sqlx compile-time
+- [x] `cargo clean -p lumenark-hub-db` after adding the migration (sqlx compile-time
   dir reading); all five checks green
 
 ## Slice 2 — Projects & invitations endpoints

@@ -1122,3 +1122,585 @@ pub async fn remove_photo(conn: &mut PgConnection, photo_id: Uuid) -> Result<boo
             .await?;
     Ok(result.rows_affected() > 0)
 }
+
+// ---------------------------------------------------------------------------
+// M4 collaboration & sync (design §1–§4): projects, collaborators, invite
+// codes, the append-only change log, and store-and-forward file requests.
+// ---------------------------------------------------------------------------
+
+/// A row of `projects`.
+#[derive(Debug, FromRow)]
+pub struct ProjectRow {
+    pub id: Uuid,
+    pub owner_user_id: Uuid,
+    pub name: String,
+    pub original_sync_enabled: bool,
+    pub file_cache_ttl_seconds: i32,
+    pub created_at: DateTime<Utc>,
+    pub deleted_at: Option<DateTime<Utc>>,
+}
+
+/// Create a collaborative project (M4 design §2); returns the project id.
+pub async fn create_project(
+    conn: &mut PgConnection,
+    owner_user_id: Uuid,
+    name: &str,
+    original_sync_enabled: bool,
+    file_cache_ttl_seconds: i32,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO projects (owner_user_id, name, original_sync_enabled, file_cache_ttl_seconds)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(owner_user_id)
+    .bind(name)
+    .bind(original_sync_enabled)
+    .bind(file_cache_ttl_seconds)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find one project by id (including soft-deleted ones; callers check
+/// `deleted_at`).
+pub async fn find_project(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<Option<ProjectRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectRow>(
+        "SELECT id, owner_user_id, name, original_sync_enabled, file_cache_ttl_seconds,
+                created_at, deleted_at
+         FROM projects WHERE id = $1",
+    )
+    .bind(project_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List a user's projects: owned plus those where any of the user's device
+/// keys is a collaborator; soft-deleted projects are excluded.
+pub async fn list_projects_for_user(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Vec<ProjectRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectRow>(
+        "SELECT p.id, p.owner_user_id, p.name, p.original_sync_enabled,
+                p.file_cache_ttl_seconds, p.created_at, p.deleted_at
+         FROM projects p
+         WHERE p.deleted_at IS NULL AND (
+             p.owner_user_id = $1 OR EXISTS (
+                 SELECT 1 FROM project_collaborators c
+                 JOIN device_keys k ON k.id = c.key_id
+                 WHERE c.project_id = p.id AND k.user_id = $1))
+         ORDER BY p.created_at",
+    )
+    .bind(user_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Update a project's name and/or settings; NULL fields keep their current
+/// value (M4 design §2). Returns true when the project exists.
+pub async fn update_project(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    name: Option<&str>,
+    original_sync_enabled: Option<bool>,
+    file_cache_ttl_seconds: Option<i32>,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE projects SET
+             name = COALESCE($2, name),
+             original_sync_enabled = COALESCE($3, original_sync_enabled),
+             file_cache_ttl_seconds = COALESCE($4, file_cache_ttl_seconds)
+         WHERE id = $1",
+    )
+    .bind(project_id)
+    .bind(name)
+    .bind(original_sync_enabled)
+    .bind(file_cache_ttl_seconds)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Soft-delete a project (M4 design §2); returns true when a row changed.
+/// Tombstone change records and membership revocation are written by the
+/// API layer in the same transaction.
+pub async fn soft_delete_project(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("UPDATE projects SET deleted_at = now() WHERE id = $1 AND deleted_at IS NULL")
+            .bind(project_id)
+            .execute(conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// A collaborator of a project, joined with key label and display name for
+/// attribution display (M4 design §2).
+#[derive(Debug, FromRow)]
+pub struct CollaboratorRow {
+    pub key_id: Uuid,
+    pub user_id: Uuid,
+    pub key_label: String,
+    pub display_name: String,
+    pub added_at: DateTime<Utc>,
+}
+
+/// Add a collaborator (membership is per device key); returns false when the
+/// key is already a collaborator of the project.
+pub async fn add_collaborator(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+    user_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "INSERT INTO project_collaborators (project_id, key_id, user_id)
+         VALUES ($1, $2, $3)
+         ON CONFLICT (project_id, key_id) DO NOTHING",
+    )
+    .bind(project_id)
+    .bind(key_id)
+    .bind(user_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Remove a collaborator; returns true when a row was deleted.
+pub async fn remove_collaborator(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result =
+        sqlx::query("DELETE FROM project_collaborators WHERE project_id = $1 AND key_id = $2")
+            .bind(project_id)
+            .bind(key_id)
+            .execute(conn)
+            .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// List a project's collaborators with key label and display name.
+pub async fn list_collaborators(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<Vec<CollaboratorRow>, sqlx::Error> {
+    sqlx::query_as::<_, CollaboratorRow>(
+        "SELECT c.key_id, c.user_id, k.label AS key_label, u.display_name, c.added_at
+         FROM project_collaborators c
+         JOIN device_keys k ON k.id = c.key_id
+         JOIN users u ON u.id = c.user_id
+         WHERE c.project_id = $1
+         ORDER BY c.added_at",
+    )
+    .bind(project_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Membership check (M4 design §2): the key's user owns the project, or the
+/// key is a collaborator. Soft-deleted projects have no members. Key
+/// revocation is enforced upstream by the auth middleware.
+pub async fn is_project_member(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+             SELECT 1 FROM projects p JOIN device_keys k ON k.id = $2
+             WHERE p.id = $1 AND p.deleted_at IS NULL AND k.user_id = p.owner_user_id
+         ) OR EXISTS (
+             SELECT 1 FROM project_collaborators c
+             JOIN projects p ON p.id = c.project_id
+             WHERE c.project_id = $1 AND c.key_id = $2 AND p.deleted_at IS NULL
+         )",
+    )
+    .bind(project_id)
+    .bind(key_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Owner check for owner-only endpoints: the key belongs to the project's
+/// owning user and the project is not soft-deleted.
+pub async fn is_project_owner(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    sqlx::query_scalar::<_, bool>(
+        "SELECT EXISTS (
+             SELECT 1 FROM projects p JOIN device_keys k ON k.id = $2
+             WHERE p.id = $1 AND p.deleted_at IS NULL AND k.user_id = p.owner_user_id
+         )",
+    )
+    .bind(project_id)
+    .bind(key_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// A row of `project_invite_codes`.
+#[derive(Debug, FromRow)]
+pub struct ProjectInviteCodeRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub code_hash: Vec<u8>,
+    pub created_by_key_id: Uuid,
+    pub created_at: DateTime<Utc>,
+    pub expires_at: DateTime<Utc>,
+    pub redeemed_by_key_id: Option<Uuid>,
+    pub attempts: i32,
+}
+
+/// Store a project invite code hash; returns the row id (M4 design §2).
+pub async fn insert_project_invite_code(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    code_hash: &[u8],
+    created_by_key_id: Uuid,
+    expires_at: DateTime<Utc>,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO project_invite_codes (project_id, code_hash, created_by_key_id, expires_at)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(project_id)
+    .bind(code_hash)
+    .bind(created_by_key_id)
+    .bind(expires_at)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find a project invite code row by its hash.
+pub async fn find_project_invite_code(
+    conn: &mut PgConnection,
+    code_hash: &[u8],
+) -> Result<Option<ProjectInviteCodeRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectInviteCodeRow>(
+        "SELECT id, project_id, code_hash, created_by_key_id, created_at, expires_at,
+                redeemed_by_key_id, attempts
+         FROM project_invite_codes WHERE code_hash = $1",
+    )
+    .bind(code_hash)
+    .fetch_optional(conn)
+    .await
+}
+
+/// Atomically claim an invite code for redemption by a key; returns false
+/// when the code is already redeemed, expired, or attempt-limited (5
+/// attempts, pairing-code pattern). The expiry and attempt checks live in
+/// the UPDATE so redemption is race-free.
+pub async fn claim_project_invite_code(
+    conn: &mut PgConnection,
+    id: Uuid,
+    redeemed_by_key_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE project_invite_codes SET redeemed_by_key_id = $2
+         WHERE id = $1 AND redeemed_by_key_id IS NULL
+           AND expires_at > now() AND attempts < 5",
+    )
+    .bind(id)
+    .bind(redeemed_by_key_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Record a failed redemption attempt; returns the new attempt count.
+pub async fn record_invite_failure(conn: &mut PgConnection, id: Uuid) -> Result<i32, sqlx::Error> {
+    sqlx::query_scalar::<_, i32>(
+        "UPDATE project_invite_codes SET attempts = attempts + 1
+         WHERE id = $1 RETURNING attempts",
+    )
+    .bind(id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Set a user's display name (used for change attribution snapshots).
+/// Returns true when the user exists.
+pub async fn set_user_display_name(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+    display_name: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("UPDATE users SET display_name = $2 WHERE id = $1")
+        .bind(user_id)
+        .bind(display_name)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Find a user's display name.
+pub async fn find_user_display_name(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<Option<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT display_name FROM users WHERE id = $1")
+        .bind(user_id)
+        .fetch_optional(conn)
+        .await
+}
+
+/// A row of `project_changes` (the append-only change log).
+#[derive(Debug, FromRow)]
+pub struct ProjectChangeRow {
+    pub seq: i64,
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub record_id: Uuid,
+    pub record_type: String,
+    pub field: Option<String>,
+    pub revision: i32,
+    pub author_key_id: Uuid,
+    pub author_display_name: String,
+    pub client_timestamp: DateTime<Utc>,
+    pub schema_version: i32,
+    pub payload: serde_json::Value,
+    pub tombstone: bool,
+    pub created_at: DateTime<Utc>,
+}
+
+/// A new change record to append to a project's log (M4 design §3).
+#[derive(Debug, Clone)]
+pub struct NewProjectChange {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub record_id: Uuid,
+    pub record_type: String,
+    pub field: Option<String>,
+    pub revision: i32,
+    pub author_key_id: Uuid,
+    pub author_display_name: String,
+    pub client_timestamp: DateTime<Utc>,
+    pub schema_version: i32,
+    pub payload: serde_json::Value,
+    pub tombstone: bool,
+}
+
+/// Append a change record; returns the Hub-assigned sequence number, or
+/// `None` when a change with the same client-generated id already exists
+/// (idempotent push dedup, M4 design §3).
+pub async fn insert_project_change(
+    conn: &mut PgConnection,
+    change: &NewProjectChange,
+) -> Result<Option<i64>, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "INSERT INTO project_changes
+             (id, project_id, record_id, record_type, field, revision, author_key_id,
+              author_display_name, client_timestamp, schema_version, payload, tombstone)
+         VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12)
+         ON CONFLICT (id) DO NOTHING
+         RETURNING seq",
+    )
+    .bind(change.id)
+    .bind(change.project_id)
+    .bind(change.record_id)
+    .bind(change.record_type.as_str())
+    .bind(change.field.as_deref())
+    .bind(change.revision)
+    .bind(change.author_key_id)
+    .bind(change.author_display_name.as_str())
+    .bind(change.client_timestamp)
+    .bind(change.schema_version)
+    .bind(&change.payload)
+    .bind(change.tombstone)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List change records with `seq > since` in delivery (seq) order, up to
+/// `limit` (M4 design §3 pull).
+pub async fn list_project_changes_since(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    since: i64,
+    limit: i64,
+) -> Result<Vec<ProjectChangeRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectChangeRow>(
+        "SELECT seq, id, project_id, record_id, record_type, field, revision,
+                author_key_id, author_display_name, client_timestamp, schema_version,
+                payload, tombstone, created_at
+         FROM project_changes
+         WHERE project_id = $1 AND seq > $2
+         ORDER BY seq
+         LIMIT $3",
+    )
+    .bind(project_id)
+    .bind(since)
+    .bind(limit)
+    .fetch_all(conn)
+    .await
+}
+
+/// Find the newest server change to the same (record, field) since the
+/// client's base cursor, excluding the given change id — the conflict
+/// lookup for field-level conflict detection (M4 design §3). `field`
+/// `NULL` scopes record-level changes; `IS NOT DISTINCT FROM` makes NULL
+/// compare equal to NULL.
+pub async fn find_conflicting_change(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    record_id: Uuid,
+    field: Option<&str>,
+    since: i64,
+    exclude_change_id: Uuid,
+) -> Result<Option<ProjectChangeRow>, sqlx::Error> {
+    sqlx::query_as::<_, ProjectChangeRow>(
+        "SELECT seq, id, project_id, record_id, record_type, field, revision,
+                author_key_id, author_display_name, client_timestamp, schema_version,
+                payload, tombstone, created_at
+         FROM project_changes
+         WHERE project_id = $1 AND record_id = $2
+           AND field IS NOT DISTINCT FROM $3
+           AND seq > $4 AND id <> $5
+         ORDER BY seq DESC
+         LIMIT 1",
+    )
+    .bind(project_id)
+    .bind(record_id)
+    .bind(field)
+    .bind(since)
+    .bind(exclude_change_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// The project's current change-log cursor: the highest seq, or 0 when the
+/// log is empty.
+pub async fn max_project_change_seq(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT COALESCE(MAX(seq), 0) FROM project_changes WHERE project_id = $1",
+    )
+    .bind(project_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// A row of `file_requests` (store-and-forward, M4 design §4).
+#[derive(Debug, FromRow)]
+pub struct FileRequestRow {
+    pub id: Uuid,
+    pub project_id: Uuid,
+    pub record_id: Uuid,
+    pub file_kind: String,
+    pub requested_by_key_id: Uuid,
+    pub status: String,
+    pub created_at: DateTime<Utc>,
+    pub ready_at: Option<DateTime<Utc>>,
+    pub delivered_at: Option<DateTime<Utc>>,
+}
+
+/// Create a file request (status `pending`); returns the request id.
+pub async fn create_file_request(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+    record_id: Uuid,
+    file_kind: &str,
+    requested_by_key_id: Uuid,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO file_requests (project_id, record_id, file_kind, requested_by_key_id)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(project_id)
+    .bind(record_id)
+    .bind(file_kind)
+    .bind(requested_by_key_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// Find one file request by id.
+pub async fn find_file_request(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<Option<FileRequestRow>, sqlx::Error> {
+    sqlx::query_as::<_, FileRequestRow>(
+        "SELECT id, project_id, record_id, file_kind, requested_by_key_id, status,
+                created_at, ready_at, delivered_at
+         FROM file_requests WHERE id = $1",
+    )
+    .bind(request_id)
+    .fetch_optional(conn)
+    .await
+}
+
+/// List a project's pending file requests (surfaced to syncing members in
+/// the pull response, M4 design §3–§4).
+pub async fn list_pending_file_requests(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<Vec<FileRequestRow>, sqlx::Error> {
+    sqlx::query_as::<_, FileRequestRow>(
+        "SELECT id, project_id, record_id, file_kind, requested_by_key_id, status,
+                created_at, ready_at, delivered_at
+         FROM file_requests
+         WHERE project_id = $1 AND status = 'pending'
+         ORDER BY created_at",
+    )
+    .bind(project_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Mark a pending file request ready (a holder uploaded the file); returns
+/// true when the transition happened.
+pub async fn mark_file_request_ready(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE file_requests SET status = 'ready', ready_at = now()
+         WHERE id = $1 AND status = 'pending'",
+    )
+    .bind(request_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Mark a ready file request delivered (the requester downloaded the file);
+/// returns true when the transition happened.
+pub async fn mark_file_request_delivered(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE file_requests SET status = 'delivered', delivered_at = now()
+         WHERE id = $1 AND status = 'ready'",
+    )
+    .bind(request_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
+
+/// Cancel a pending or ready file request; returns true when the transition
+/// happened.
+pub async fn cancel_file_request(
+    conn: &mut PgConnection,
+    request_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query(
+        "UPDATE file_requests SET status = 'cancelled'
+         WHERE id = $1 AND status IN ('pending', 'ready')",
+    )
+    .bind(request_id)
+    .execute(conn)
+    .await?;
+    Ok(result.rows_affected() > 0)
+}
