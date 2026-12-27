@@ -622,6 +622,31 @@ pub async fn find_rendition(
     .await
 }
 
+/// Storage keys of a photo's rendition rows, for post-commit file deletion
+/// (photo-removal-file-deletion change).
+pub async fn list_rendition_storage_keys(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+) -> Result<Vec<String>, sqlx::Error> {
+    sqlx::query_scalar::<_, String>("SELECT storage_key FROM renditions WHERE photo_id = $1")
+        .bind(photo_id)
+        .fetch_all(conn)
+        .await
+}
+
+/// Delete all rendition rows of a photo; returns the number of rows removed.
+/// The caller deletes the stored files itself (best effort, after commit).
+pub async fn delete_renditions_for_photo(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+) -> Result<u64, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM renditions WHERE photo_id = $1")
+        .bind(photo_id)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected())
+}
+
 /// Delete one rendition row. Returns true when a row was removed. The caller
 /// deletes the file from the object store itself (best effort, after commit).
 pub async fn delete_rendition(

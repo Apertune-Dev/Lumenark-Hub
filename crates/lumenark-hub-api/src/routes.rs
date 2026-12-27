@@ -860,8 +860,24 @@ async fn delete_photo(
         .await?
         .ok_or_else(|| not_found("photo"))?;
     owned_collection(&mut conn, key.user_id, photo.collection_id).await?;
-    if db::remove_photo(&mut conn, photo_id).await? {
-        db::record_audit(&mut conn, Some(key_id), "photo.remove", Some(photo_id)).await?;
+    // Photo-removal-file-deletion change: the soft-delete and the rendition
+    // row deletion are one transaction, so a gallery can never serve a
+    // removed photo's rendition row. The stored files are deleted best
+    // effort after commit — failures are logged, not fatal (the photo is
+    // already removed and no longer served; an orphaned file is an ops
+    // cleanup issue, mirroring the relay-copy purge pattern).
+    let mut tx = conn.begin().await?;
+    let removed = db::remove_photo(&mut tx, photo_id).await?;
+    let storage_keys = db::list_rendition_storage_keys(&mut tx, photo_id).await?;
+    db::delete_renditions_for_photo(&mut tx, photo_id).await?;
+    if removed {
+        db::record_audit(&mut tx, Some(key_id), "photo.remove", Some(photo_id)).await?;
+    }
+    tx.commit().await?;
+    for storage_key in storage_keys {
+        if let Err(err) = state.store.delete(&storage_key).await {
+            eprintln!("lumenark-hub: storage error deleting {storage_key}: {err}");
+        }
     }
     Ok(StatusCode::NO_CONTENT)
 }
