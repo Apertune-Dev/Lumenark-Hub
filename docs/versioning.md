@@ -9,7 +9,7 @@ client applications (platform spec COMP-01; M6 slice 2–3, OQ-17).
 `/health`) and returns:
 
 ```json
-{ "api_version": "1", "hub_version": "0.1.0" }
+{ "api_version": "1", "hub_version": "0.1.1-alpha1" }
 ```
 
 - `api_version` — the stable API major, matching the `/api/v1` URL prefix.
@@ -75,8 +75,14 @@ as explicit exceptions, per the owner's decision to keep the 0.1.x line:
 Hub releases are cut as git tags `vX.Y.Z` pointing at a `main` commit; the tag
 version matches the workspace `version` in `Cargo.toml` (reported as
 `hub_version` by `GET /api/v1/version`). Tags carrying a pre-release identifier
-(`rc`, `beta`, `alpha`, `pre` — for example `v0.2.0-rc.1`) publish GitHub
-**pre-releases**; plain `vX.Y.Z` tags publish full releases. The release
+(`rc`, `beta`, `alpha`, `pre` — for example `v0.1.1-alpha1`) publish GitHub
+**pre-releases**; plain `vX.Y.Z` tags publish full releases. Package versions
+carry the same identifier with `-` mapped to `~` (for example `0.1.1~alpha1`,
+for both the `.deb` and the `.rpm`): RPM `Version` cannot contain `-` at all,
+and in Debian a hyphen would split off a revision that sorts *after* the final
+release. The `~` form sorts before the final release in both dpkg and rpm, so
+upgrades from a pre-release to the final work. `hub_version` and the container
+image tag keep the full identifier (`0.1.1-alpha1`). The release
 pipeline (`.github/workflows/release.yml`) runs the project's checks on the
 tagged commit and publishes only when they pass; packages are built by
 `scripts/build-packages.sh`, the same script operators can run locally, and the

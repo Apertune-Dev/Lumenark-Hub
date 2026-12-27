@@ -31,6 +31,15 @@ if [ -z "$VERSION" ]; then
 fi
 echo "== lumenark-hub $VERSION =="
 
+# Package Version strings map pre-release identifiers to '~': RPM forbids '-'
+# outright (Name-Version-Release separator), and in Debian a hyphen splits off
+# a *revision* that sorts after an absent one, so 0.1.1-alpha1 would sort
+# AFTER the final 0.1.1 and apt would not upgrade. 0.1.1~alpha1 sorts before
+# 0.1.1 in both dpkg and rpm, so upgrades from a pre-release to the final
+# release work. Plain versions are unchanged (no '-' to map).
+# (sed, not ${VERSION//-/~}: bash tilde-expands an unquoted replacement.)
+PKG_VERSION="$(printf '%s' "$VERSION" | sed 's/-/~/g')"
+
 echo "== building release binary (--locked) =="
 cargo build --release --locked -p lumenark-hub-app
 
@@ -53,18 +62,19 @@ OUT="$ROOT/out"
 mkdir -p "$OUT"
 
 echo "== building .deb =="
+# Version string: PKG_VERSION (see the note at the top).
 DEB="$STAGE/deb"
 mkdir -p "$DEB/DEBIAN"
 cp -a "$PAYLOAD/." "$DEB/"
-sed "s/^Version:.*/Version: $VERSION/" packaging/debian/control > "$DEB/DEBIAN/control"
+sed "s/^Version:.*/Version: $PKG_VERSION/" packaging/debian/control > "$DEB/DEBIAN/control"
 install -m 0755 packaging/debian/postinst "$DEB/DEBIAN/postinst"
-dpkg-deb --build --root-owner-group "$DEB" "$OUT/lumenark-hub_${VERSION}_amd64.deb"
+dpkg-deb --build --root-owner-group "$DEB" "$OUT/lumenark-hub_${PKG_VERSION}_amd64.deb"
 
 echo "== building .rpm =="
 RPMTREE="$STAGE/rpmbuild"
 mkdir -p "$RPMTREE"/{BUILD,RPMS,SOURCES,SPECS,SRPMS}
-tar -C "$PAYLOAD" -czf "$RPMTREE/SOURCES/lumenark-hub-${VERSION}-payload.tar.gz" .
-sed "s/^Version:.*/Version:        $VERSION/" packaging/rpm/lumenark-hub.spec \
+tar -C "$PAYLOAD" -czf "$RPMTREE/SOURCES/lumenark-hub-${PKG_VERSION}-payload.tar.gz" .
+sed "s/^Version:.*/Version:        $PKG_VERSION/" packaging/rpm/lumenark-hub.spec \
   > "$RPMTREE/SPECS/lumenark-hub.spec"
 rpmbuild -bb --define "_topdir $RPMTREE" "$RPMTREE/SPECS/lumenark-hub.spec"
 cp "$RPMTREE"/RPMS/x86_64/lumenark-hub-*.rpm "$OUT/"
@@ -74,7 +84,7 @@ echo "== built packages =="
 ls -l "$OUT"
 echo
 echo "== .deb contents =="
-dpkg-deb -c "$OUT/lumenark-hub_${VERSION}_amd64.deb"
+dpkg-deb -c "$OUT/lumenark-hub_${PKG_VERSION}_amd64.deb"
 echo
 echo "== .rpm contents =="
 rpm -qpl "$OUT"/lumenark-hub-*.rpm

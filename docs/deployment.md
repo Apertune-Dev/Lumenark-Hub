@@ -14,14 +14,14 @@ State lives in two places — the PostgreSQL database and the data directory
 
 Every version tag publishes a ready-built image through the gated release
 pipeline (release-automation change): **`ghcr.io/apertune-dev/lumenark-hub:<version>`**,
-where `<version>` is the tag without the leading `v` (for example `0.1.0`).
+where `<version>` is the tag without the leading `v` (for example `0.1.1-alpha1`).
 Full releases also update `:latest`; pre-release tags (containing `rc`, `beta`,
 `alpha`, or `pre`) never do. The image is built from the repository
 `Containerfile` on the tagged commit after the project's checks pass, and
 carries the generated NOTICE at `/usr/share/doc/lumenark-hub/NOTICE`.
 
 ```bash
-podman pull ghcr.io/apertune-dev/lumenark-hub:0.1.0
+podman pull ghcr.io/apertune-dev/lumenark-hub:0.1.1-alpha1
 # Run it exactly like the locally built image below (same entrypoint, /data
 # volume, environment-only configuration):
 podman run -d --name lumenark-hub \
@@ -29,7 +29,7 @@ podman run -d --name lumenark-hub \
   -v lumenark-hub-data:/data:Z \
   -e HUB_DATABASE_URL=postgres://hub:hub@host.containers.internal:5432/lumenark_hub \
   -e HUB_REQUIRE_TLS=0 \
-  ghcr.io/apertune-dev/lumenark-hub:0.1.0
+  ghcr.io/apertune-dev/lumenark-hub:0.1.1-alpha1
 ```
 
 ### Building from source
@@ -268,7 +268,7 @@ same major as the compose image); network access to the database.
 **Debian/Ubuntu:**
 
 ```bash
-sudo dpkg -i out/lumenark-hub_0.1.0_amd64.deb     # or: sudo apt install ./out/lumenark-hub_0.1.0_amd64.deb
+sudo dpkg -i out/lumenark-hub_0.1.1~alpha1_amd64.deb     # or: sudo apt install ./out/lumenark-hub_0.1.1~alpha1_amd64.deb
 sudo -u postgres createuser hub                     # database role
 sudo -u postgres createdb -O hub lumenark_hub       # database
 sudoedit /etc/lumenark-hub/hub.env                  # set HUB_DATABASE_URL
@@ -278,7 +278,7 @@ sudo systemctl enable --now lumenark-hub
 **Fedora/RHEL:**
 
 ```bash
-sudo dnf install ./out/lumenark-hub-0.1.0-1.*.x86_64.rpm
+sudo dnf install ./out/lumenark-hub-0.1.1~alpha1-1.*.x86_64.rpm
 sudo -u postgres createuser hub
 sudo -u postgres createdb -O hub lumenark_hub
 sudoedit /etc/lumenark-hub/hub.env
