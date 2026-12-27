@@ -68,7 +68,9 @@ impl From<IdentityError> for ApiError {
             IdentityError::InvalidPairingCode
             | IdentityError::PairingCodeExpired
             | IdentityError::TooManyAttempts
-            | IdentityError::InvalidRecoveryCode => {
+            | IdentityError::InvalidRecoveryCode
+            | IdentityError::InvalidInviteCode
+            | IdentityError::InviteCodeExpired => {
                 ApiError::new(StatusCode::FORBIDDEN, "invalid_code", err.to_string())
             }
             IdentityError::KeyNotFound => {

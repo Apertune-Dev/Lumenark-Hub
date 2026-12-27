@@ -11,7 +11,9 @@ use uuid::Uuid;
 
 const PAIRING_CODE_BYTES: usize = 12; // 96 bits -> 20 Crockford characters
 const RECOVERY_CODE_BYTES: usize = 16; // 128 bits -> 26 Crockford characters
+const INVITE_CODE_BYTES: usize = 12; // 96 bits -> 20 Crockford characters
 const PAIRING_CODE_TTL_MINUTES: i64 = 10;
+const INVITE_CODE_TTL_MINUTES: i64 = 15; // M4 design §2
 const MAX_PAIRING_ATTEMPTS: i32 = 5;
 
 #[derive(Debug, thiserror::Error)]
@@ -26,6 +28,10 @@ pub enum IdentityError {
     TooManyAttempts,
     #[error("invalid recovery code")]
     InvalidRecoveryCode,
+    #[error("invalid project invite code")]
+    InvalidInviteCode,
+    #[error("project invite code expired")]
+    InviteCodeExpired,
     #[error("device key not found")]
     KeyNotFound,
     #[error("device key is revoked")]
@@ -261,4 +267,85 @@ pub async fn authenticate(
         return Err(IdentityError::KeyRevoked);
     }
     Ok(row)
+}
+
+/// Create a single-use project invite code (M4 design §2, pairing-code
+/// pattern). Project ownership is authorized by the API layer before this
+/// is called; here the code mechanics run: generate, hash, store, audit.
+pub async fn create_project_invite_code(
+    conn: &mut PgConnection,
+    actor_key_id: Uuid,
+    project_id: Uuid,
+) -> Result<String, IdentityError> {
+    require_active_key(conn, actor_key_id).await?;
+    let code = generate_code::<INVITE_CODE_BYTES>();
+    let expires_at = Utc::now() + Duration::minutes(INVITE_CODE_TTL_MINUTES);
+    let mut tx = conn.begin().await?;
+    db::insert_project_invite_code(
+        &mut tx,
+        project_id,
+        &code_hash(&code),
+        actor_key_id,
+        expires_at,
+    )
+    .await?;
+    db::record_audit(
+        &mut tx,
+        Some(actor_key_id),
+        "project_invite_created",
+        Some(project_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(code)
+}
+
+/// Redeem a project invite code: the actor's device key becomes a
+/// collaborator of the project (M4 design §2). The code is claimed
+/// atomically; failures on an existing code count toward the attempt
+/// limit. Owners and existing members cannot redeem (they already have
+/// access; the code is not consumed). Returns the project id.
+pub async fn redeem_project_invite_code(
+    conn: &mut PgConnection,
+    code: &str,
+    actor_key_id: Uuid,
+) -> Result<Uuid, IdentityError> {
+    let key = require_active_key(conn, actor_key_id).await?;
+    let mut tx = conn.begin().await?;
+    let row = db::find_project_invite_code(&mut tx, &code_hash(code))
+        .await?
+        .ok_or(IdentityError::InvalidInviteCode)?;
+    if row.attempts >= MAX_PAIRING_ATTEMPTS {
+        return Err(IdentityError::TooManyAttempts);
+    }
+    if row.redeemed_by_key_id.is_some() {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    if row.expires_at <= Utc::now() {
+        db::record_invite_failure(&mut tx, row.id).await?;
+        tx.commit().await?;
+        return Err(IdentityError::InviteCodeExpired);
+    }
+    let project = db::find_project(&mut tx, row.project_id)
+        .await?
+        .ok_or(IdentityError::InvalidInviteCode)?;
+    if project.deleted_at.is_some() || project.owner_user_id == key.user_id {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    if db::is_project_member(&mut tx, row.project_id, actor_key_id).await? {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    if !db::claim_project_invite_code(&mut tx, row.id, actor_key_id).await? {
+        return Err(IdentityError::InvalidInviteCode);
+    }
+    db::add_collaborator(&mut tx, row.project_id, actor_key_id, key.user_id).await?;
+    db::record_audit(
+        &mut tx,
+        Some(actor_key_id),
+        "project_invite_redeemed",
+        Some(row.project_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(row.project_id)
 }

@@ -382,3 +382,37 @@ pub async fn foreign_client(client: &TestClient, pool: &PgPool) -> TestClient {
         key_id,
     }
 }
+
+/// Create a collaborative project over the authenticated API; returns its id
+/// (M4 slice 2).
+pub async fn create_project(client: &TestClient, name: &str) -> Uuid {
+    let body = format!(r#"{{"name":"{name}"}}"#);
+    let response = client.authed("POST", "/api/v1/projects", &body).await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let json = body_json(response).await;
+    Uuid::parse_str(json["id"].as_str().unwrap()).unwrap()
+}
+
+/// Create a project invite code over the authenticated API; returns the
+/// plaintext code (M4 slice 2).
+pub async fn create_invite_code(client: &TestClient, project_id: Uuid) -> String {
+    let response = client
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project_id}/invite-codes"),
+            "",
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let json = body_json(response).await;
+    json["code"].as_str().unwrap().to_string()
+}
+
+/// Redeem a project invite code; returns the raw response so tests can
+/// assert on status (M4 slice 2).
+pub async fn redeem_invite(client: &TestClient, code: &str) -> Response<Body> {
+    let body = format!(r#"{{"code":"{code}"}}"#);
+    client
+        .authed("POST", "/api/v1/projects/invitations/redeem", &body)
+        .await
+}
