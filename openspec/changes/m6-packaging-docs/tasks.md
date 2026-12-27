@@ -7,13 +7,13 @@ recorded in each PR.
 
 ## Slice 1 — Code fixes (OQ-18)
 
-- [ ] Rendition route body limit: capture `state.max_rendition_bytes` in `router()`
+- [x] Rendition route body limit: capture `state.max_rendition_bytes` in `router()`
   and apply `DefaultBodyLimit::max(...)` on the rendition `MethodRouter` (design §1a)
-- [ ] Migration `20261227000108_m6_cleanup.sql`: `DROP TABLE auth_nonces` (design §1b)
-- [ ] Tests: rendition upload over 2 MiB but under the configured cap succeeds;
+- [x] Migration `20261227000108_m6_cleanup.sql`: `DROP TABLE auth_nonces` (design §1b)
+- [x] Tests: rendition upload over 2 MiB but under the configured cap succeeds;
   over the cap still 413 `too_large`; db test asserting `to_regclass('auth_nonces')`
   is null after migrations
-- [ ] `cargo clean -p lumenark-hub-db` after adding the migration; all five checks green
+- [x] `cargo clean -p lumenark-hub-db` after adding the migration; all five checks green
 
 ## Slice 2 — TLS peer enforcement + version endpoint (OQ-14, OQ-17)
 
