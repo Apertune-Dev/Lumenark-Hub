@@ -189,3 +189,13 @@ design of record.
   workspace-level removals remain for slice 3. The `auth_nonces` table and
   `record_nonce`/`cleanup_expired_nonces` db functions are now unused —
   function removal and table cleanup deferred to slice 3 / M6.
+- **Slice 3 (CLI & core cleanup).** CLI rewritten to a single `keygen` command
+  printing `api_key=<64 hex>`; `sign` and its option parser deleted. Core:
+  `Algorithm`, `canonical_string`, `body_hash_hex` and their three unit tests
+  deleted (core tests 14 → 11; workspace total 74 → 71). db: `record_nonce` /
+  `cleanup_expired_nonces` removed (unused after the switch); the
+  `auth_nonces` table remains — append-only migrations mean it is dropped only
+  by a future migration (M6 cleanup candidate). Dependencies: ed25519-dalek
+  and base64 removed from the workspace, the CLI crate (also chrono), the api
+  dev-dependencies, and the identity crate (latter two in slice 2);
+  docs/dependencies.md gained a "Removed" section recording both with reasons.

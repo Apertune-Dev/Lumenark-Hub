@@ -18,9 +18,7 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | axum | 0.8.9 | MIT | Permissive; retain copyright notice. |
 | tokio | 1.55.0 | MIT | Permissive. |
 | sqlx | 0.9.1 | MIT OR Apache-2.0 | Dual-licensed. In use since the database slice (runtime-tokio, postgres, migrate, macros, uuid, chrono; `json` feature added in M2 for JSONB columns — serde_json, already approved above). |
-| ed25519-dalek | 3.0.0 | BSD-3-Clause | Attribution-bearing: copyright notice and license text must travel with distributions (M6 `NOTICE`). API reviewed at first use (API slice). |
 | sha2 | 0.11.3 | MIT OR Apache-2.0 | Dual-licensed. |
-| base64 | 0.23.1 | MIT OR Apache-2.0 | Dual-licensed. |
 | uuid | 1.30.0 | Apache-2.0 OR MIT | Dual-licensed. |
 | serde | 1.0.230 | MIT OR Apache-2.0 | Dual-licensed. |
 | serde_json | 1.0.157 | MIT OR Apache-2.0 | Dual-licensed. |
@@ -31,6 +29,13 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | rand | 0.10.5 | MIT OR Apache-2.0 | Dual-licensed. Secure random bytes for pairing/recovery codes (`rand::fill`). |
 | tower | 0.5.3 | MIT | Dev-dependency only: HTTP tests via `tower::ServiceExt::oneshot` (api crate). |
 | maud | 0.28.0 | MIT OR Apache-2.0 | Compile-time HTML templates for the gallery (ADR-009, M2 slice 3); license verified 2026-12-27 against the published `.crate` manifest. Brings `maud_macros` 0.28.0 (MIT OR Apache-2.0, manifest-verified) and `itoa` (already present transitively via serde_json); optional web-framework integrations not enabled. |
+
+## Removed
+
+| Crate | Version | License | Reason |
+|---|---|---|---|
+| ed25519-dalek | 3.0.0 | BSD-3-Clause | Removed in M3.5 (2026-12-27): ADR-012 replaced ed25519-v1 request signing with bearer API keys, so no crate verifies or creates signatures anymore. Was attribution-bearing (BSD-3-Clause) — the M6 `NOTICE` must not list it once no distributed artifact contains it. |
+| base64 | 0.23.1 | MIT OR Apache-2.0 | Removed in M3.5 (2026-12-27): only used for signature header encoding, which no longer exists. |
 
 ## Evaluated, not approved
 
