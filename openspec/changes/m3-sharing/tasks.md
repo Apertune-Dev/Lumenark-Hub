@@ -19,9 +19,9 @@ unittests) must be green before each PR.
 
 ## Share management
 
-- [ ] `PATCH /api/v1/shares/{id}` (tier, expiration; future-only validation;
+- [x] `PATCH /api/v1/shares/{id}` (tier, expiration; future-only validation;
   audit `share.update`)
-- [ ] `GET /api/v1/shares` extended with contribution counts (visible only)
+- [x] `GET /api/v1/shares` extended with contribution counts (visible only)
 
 ## Guest session & lifecycle
 

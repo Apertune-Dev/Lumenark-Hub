@@ -164,6 +164,8 @@ pub struct ShareResponse {
     allow_location: bool,
     metadata_visibility: serde_json::Value,
     created_at: DateTime<Utc>,
+    /// Visible contribution counts (M3 design §2).
+    contribution_counts: db::ContributionCounts,
 }
 
 #[derive(Serialize)]
@@ -208,7 +210,7 @@ async fn owned_collection(
 }
 
 /// Serialize a share for the owner API. Never includes the token hash.
-fn share_response(row: &db::ShareRow) -> ShareResponse {
+fn share_response(row: &db::ShareRow, counts: &db::ContributionCounts) -> ShareResponse {
     ShareResponse {
         id: row.id,
         collection_id: row.collection_id,
@@ -218,6 +220,7 @@ fn share_response(row: &db::ShareRow) -> ShareResponse {
         allow_location: row.allow_location,
         metadata_visibility: row.metadata_visibility.clone(),
         created_at: row.created_at,
+        contribution_counts: *counts,
     }
 }
 
@@ -241,7 +244,7 @@ pub fn router(state: AppState) -> Router {
         .route("/collections/{id}/photos", post(create_photo))
         .route("/photos/{id}/rendition", put(upload_rendition))
         .route("/shares", post(create_share).get(list_shares))
-        .route("/shares/{id}", delete(revoke_share))
+        .route("/shares/{id}", delete(revoke_share).patch(patch_share))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -556,7 +559,12 @@ async fn list_shares(
     let mut conn = state.pool.acquire().await?;
     let key = authed_key(&mut conn, key_id).await?;
     let rows = db::list_shares_for_owner(&mut conn, key.user_id).await?;
-    Ok(Json(rows.iter().map(share_response).collect()))
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        let counts = db::count_share_contributions(&mut conn, row.id).await?;
+        out.push(share_response(row, &counts));
+    }
+    Ok(Json(out))
 }
 
 async fn revoke_share(
@@ -574,4 +582,54 @@ async fn revoke_share(
         db::record_audit(&mut conn, Some(key_id), "share.revoke", Some(share_id)).await?;
     }
     Ok(StatusCode::NO_CONTENT)
+}
+
+/// Share update payload (M3 design §2): either field optional, at least one
+/// required; unset fields keep their current values.
+#[derive(Deserialize)]
+pub struct SharePatchRequest {
+    tier: Option<String>,
+    expires_at: Option<DateTime<Utc>>,
+}
+
+/// Change a share's tier and/or expiration; changes take effect on the next
+/// request (M3 design §2, sharing spec "Share Management").
+async fn patch_share(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(share_id): Path<Uuid>,
+    Json(req): Json<SharePatchRequest>,
+) -> Result<Json<ShareResponse>, ApiError> {
+    if req.tier.is_none() && req.expires_at.is_none() {
+        return Err(ApiError::bad_request(
+            "at least one of tier or expires_at is required",
+        ));
+    }
+    if let Some(tier) = &req.tier {
+        if !matches!(tier.as_str(), "read" | "comment" | "comment+rate") {
+            return Err(ApiError::bad_request(
+                "tier must be read, comment, or comment+rate",
+            ));
+        }
+    }
+    if let Some(expires) = req.expires_at {
+        if expires <= Utc::now() {
+            return Err(ApiError::bad_request(
+                "expires_at must be in the future (UTC)",
+            ));
+        }
+    }
+    let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
+    let share = db::find_share(&mut conn, share_id)
+        .await?
+        .ok_or_else(|| not_found("share"))?;
+    owned_collection(&mut conn, key.user_id, share.collection_id).await?;
+    db::update_share(&mut conn, share_id, req.tier.as_deref(), req.expires_at).await?;
+    db::record_audit(&mut conn, Some(key_id), "share.update", Some(share_id)).await?;
+    let row = db::find_share(&mut conn, share_id)
+        .await?
+        .ok_or_else(|| ApiError::internal("share vanished after update"))?;
+    let counts = db::count_share_contributions(&mut conn, share_id).await?;
+    Ok(Json(share_response(&row, &counts)))
 }

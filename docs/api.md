@@ -94,7 +94,8 @@ nonce + body hash; query parameters are validated server-side but not signed
 | `POST /api/v1/collections/{id}/photos` | Add photo metadata `{"title","caption","capture_time","metadata"}` → 201 |
 | `PUT /api/v1/photos/{id}/rendition?format=webp&width=2048&height=1365` | Upload rendition bytes (raw body) → rendition JSON |
 | `POST /api/v1/shares` | Create a share `{"collection_id","tier","expires_at","allow_location","metadata_visibility"}` → 201 with `url` (token shown once) |
-| `GET /api/v1/shares` | List own shares (never includes tokens or token hashes) |
+| `GET /api/v1/shares` | List own shares with visible `contribution_counts` (never includes tokens or token hashes) |
+| `PATCH /api/v1/shares/{id}` | Change tier and/or extend expiration `{"tier","expires_at"}` (M3; future-only, unset fields keep values) → updated share |
 | `DELETE /api/v1/shares/{id}` | Revoke a share (idempotent) → 204 |
 
 Rendition uploads carry raw image bytes as the request body; sign them with
@@ -110,9 +111,11 @@ Share tokens are 256-bit random, Crockford-encoded (52 characters); only
 their SHA-256 hash is stored, and the link `/s/<token>` is shown once in the
 create response. `tier` is `read`, `comment`, or `comment+rate`;
 `expires_at` is an RFC 3339 UTC timestamp and must be in the future
-(expiration is mandatory until OQ-5 is decided). Owner actions
+(expiration is mandatory — OQ-5 decided 2026-12-27; owners extend it via
+`PATCH`). Tier and expiration changes take effect on the next request.
+Owner actions
 (`collection.create`, `photo.create`, `rendition.upload`, `share.create`,
-`share.revoke`) are written to the audit log.
+`share.update`, `share.revoke`) are written to the audit log.
 
 ## Public gallery (`/s/{token}`)
 

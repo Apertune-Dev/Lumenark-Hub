@@ -161,3 +161,12 @@ design of record.
   the new `RatingEntryRow`/`ColorTagEntryRow`. `update_share` uses COALESCE so
   unset fields keep their values. Postgres `timestamptz` truncates to
   microseconds — tests compare at that precision.
+- **Slice 2 (share management).** `PATCH /api/v1/shares/{id}` implemented with
+  future-only expiration validation and `share.update` audit entries; the
+  MethodRouter `.patch()` method needs no extra import. `GET /api/v1/shares`
+  now embeds `contribution_counts` (visible only) — `ContributionCounts`
+  gained `serde::Serialize` so the API embeds the db type directly. Counts are
+  computed per share in the handler (owner-scale N+1, acceptable). Four new
+  end-to-end tests: tier change enforced on the next request (both
+  directions), expiration extension restoring access after 410, patch
+  validation + unknown share 404, visible-only counts + audit.
