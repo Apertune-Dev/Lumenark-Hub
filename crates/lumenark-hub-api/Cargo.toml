@@ -26,5 +26,4 @@ maud.workspace = true
 
 [dev-dependencies]
 tower.workspace = true
-ed25519-dalek.workspace = true
 tokio.workspace = true

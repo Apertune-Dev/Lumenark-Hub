@@ -14,32 +14,6 @@ pub struct KeyId(pub uuid::Uuid);
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
 pub struct UserId(pub uuid::Uuid);
 
-/// Signature algorithm identifiers. The identity spec requires the algorithm
-/// to be fixed, documented, and versioned in the API; the version travels in
-/// the `X-Lumenark-Alg` header.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-pub enum Algorithm {
-    Ed25519V1,
-}
-
-impl Algorithm {
-    /// The header value identifying this algorithm.
-    pub fn as_str(&self) -> &'static str {
-        match self {
-            Self::Ed25519V1 => "ed25519-v1",
-        }
-    }
-
-    /// Parse an algorithm header value. Unknown values return `None` so the
-    /// API can report the mismatch clearly (identity spec).
-    pub fn parse(s: &str) -> Option<Self> {
-        match s {
-            "ed25519-v1" => Some(Self::Ed25519V1),
-            _ => None,
-        }
-    }
-}
-
 /// Lowercase hex encoding, kept dependency-free.
 pub fn to_hex(bytes: &[u8]) -> String {
     let mut out = String::with_capacity(bytes.len() * 2);
@@ -60,37 +34,12 @@ pub fn from_hex(s: &str) -> Option<Vec<u8>> {
         .collect()
 }
 
-/// SHA-256 of a request body as lowercase hex — the last line of the
-/// canonical signing string (M1 design §4).
-pub fn body_hash_hex(body: &[u8]) -> String {
-    let mut hasher = Sha256::new();
-    hasher.update(body);
-    to_hex(&hasher.finalize())
-}
-
 /// SHA-256 of arbitrary data as raw bytes (for stored code hashes,
-/// M1 design §6–§7).
+/// M1 design §6–§7, M3.5 API key hashes).
 pub fn sha256_bytes(data: &[u8]) -> [u8; 32] {
     let mut hasher = Sha256::new();
     hasher.update(data);
     hasher.finalize().into()
-}
-
-/// The canonical string that clients sign and the Hub verifies
-/// (M1 design §4): `alg\nMETHOD\nPATH\nTIMESTAMP\nNONCE\nBODY_SHA256_HEX`.
-pub fn canonical_string(
-    algorithm: Algorithm,
-    method: &str,
-    path: &str,
-    timestamp: &str,
-    nonce: &str,
-    body: &[u8],
-) -> String {
-    format!(
-        "{}\n{method}\n{path}\n{timestamp}\n{nonce}\n{}",
-        algorithm.as_str(),
-        body_hash_hex(body)
-    )
 }
 
 #[cfg(test)]
@@ -98,24 +47,8 @@ mod tests {
     use super::*;
 
     #[test]
-    fn algorithm_roundtrip() {
-        assert_eq!(Algorithm::parse("ed25519-v1"), Some(Algorithm::Ed25519V1));
-        assert_eq!(Algorithm::parse("rsa-v1"), None);
-        assert_eq!(Algorithm::Ed25519V1.as_str(), "ed25519-v1");
-    }
-
-    #[test]
     fn hex_is_lowercase_and_padded() {
         assert_eq!(to_hex(&[0x00, 0xab, 0xff]), "00abff");
-    }
-
-    #[test]
-    fn body_hash_is_sha256() {
-        // Well-known SHA-256 of the empty string.
-        assert_eq!(
-            body_hash_hex(b""),
-            "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
-        );
     }
 
     #[test]
@@ -132,26 +65,6 @@ mod tests {
             to_hex(&sha256_bytes(b"")),
             "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
         );
-    }
-
-    #[test]
-    fn canonical_string_has_six_lines() {
-        let s = canonical_string(
-            Algorithm::Ed25519V1,
-            "POST",
-            "/api/v1/enroll",
-            "1700000000",
-            "ab12",
-            b"",
-        );
-        let lines: Vec<&str> = s.split('\n').collect();
-        assert_eq!(lines.len(), 6);
-        assert_eq!(lines[0], "ed25519-v1");
-        assert_eq!(lines[1], "POST");
-        assert_eq!(lines[2], "/api/v1/enroll");
-        assert_eq!(lines[3], "1700000000");
-        assert_eq!(lines[4], "ab12");
-        assert_eq!(lines[5], body_hash_hex(b""));
     }
 }
 

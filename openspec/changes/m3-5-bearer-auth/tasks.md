@@ -57,10 +57,11 @@ the middleware and identity crate. The apply therefore runs as four slices:
 
 ## CLI & core
 
-- [ ] CLI `keygen` prints `api_key=<hex>`; `sign` deleted; ed25519-dalek (and
-  base64 if unused) removed from the workspace; `core::Algorithm` /
-  `canonical_string` deleted (design §8–§9) — slice 3 above
-- [ ] `docs/dependencies.md` updated (removals recorded) — slice 3 above
+- [x] CLI `keygen` prints `api_key=<hex>`; `sign` deleted; ed25519-dalek and
+  base64 removed from the workspace; `core::Algorithm` / `canonical_string`
+  (and `body_hash_hex`) deleted (design §8–§9) — slice 3
+- [x] `docs/dependencies.md` updated (removals recorded in a new "Removed"
+  section) — slice 3
 
 ## Tests & docs
 

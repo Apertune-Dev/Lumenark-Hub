@@ -350,34 +350,6 @@ pub async fn list_audit(conn: &mut PgConnection, limit: i64) -> Result<Vec<Audit
     .await
 }
 
-/// Record a request nonce for replay protection; returns false if the nonce
-/// was already seen for this key (design §4).
-pub async fn record_nonce(
-    conn: &mut PgConnection,
-    key_id: Uuid,
-    nonce: &str,
-    expires_at: DateTime<Utc>,
-) -> Result<bool, sqlx::Error> {
-    let result = sqlx::query(
-        "INSERT INTO auth_nonces (key_id, nonce, expires_at) VALUES ($1, $2, $3)
-         ON CONFLICT (key_id, nonce) DO NOTHING",
-    )
-    .bind(key_id)
-    .bind(nonce)
-    .bind(expires_at)
-    .execute(conn)
-    .await?;
-    Ok(result.rows_affected() > 0)
-}
-
-/// Delete expired nonces (periodic cleanup, design §4).
-pub async fn cleanup_expired_nonces(conn: &mut PgConnection) -> Result<u64, sqlx::Error> {
-    let result = sqlx::query("DELETE FROM auth_nonces WHERE expires_at < now()")
-        .execute(conn)
-        .await?;
-    Ok(result.rows_affected())
-}
-
 // ---------------------------------------------------------------------------
 // M2 web gallery (design §2): collections, photos, renditions, shares.
 // Contribution queries (comments, ratings, color tags) arrive with the

@@ -38,10 +38,8 @@ tracing = "0.1"
 # Database (feature set confirmed at first use, database slice)
 sqlx = { version = "0.9", default-features = false, features = ["runtime-tokio", "postgres", "migrate", "macros", "uuid", "chrono", "json"] }
 
-# Identity and signatures (APIs reviewed at first use, identity/API slices)
-ed25519-dalek = "3"
+# Hashing (API key hashes, code hashes, ETags)
 sha2 = "0.11"
-base64 = "0.23"
 
 # Rate limiting: middleware is hand-rolled on governor in the api crate
 # (tower-governor evaluated but not approved — see docs/dependencies.md)
