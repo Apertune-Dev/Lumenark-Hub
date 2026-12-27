@@ -200,7 +200,7 @@ async fn invite_code_role_flows_into_membership_and_responses(pool: PgPool) {
         .authed(
             "POST",
             &format!("/api/v1/projects/{project}/invite-codes"),
-            "",
+            "{}",
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);

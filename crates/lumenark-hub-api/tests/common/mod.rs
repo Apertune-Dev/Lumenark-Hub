@@ -477,7 +477,7 @@ pub async fn create_invite_code(client: &TestClient, project_id: Uuid) -> String
         .authed(
             "POST",
             &format!("/api/v1/projects/{project_id}/invite-codes"),
-            "",
+            "{}",
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);

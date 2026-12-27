@@ -95,7 +95,7 @@ async fn non_members_get_404_everywhere(pool: PgPool) {
         .authed(
             "POST",
             &format!("/api/v1/projects/{project}/invite-codes"),
-            "",
+            "{}",
         )
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
@@ -193,7 +193,7 @@ async fn invite_redeem_journey_and_collaborator_management(pool: PgPool) {
         .authed(
             "POST",
             &format!("/api/v1/projects/{project}/invite-codes"),
-            "",
+            "{}",
         )
         .await;
     assert_eq!(response.status(), StatusCode::NOT_FOUND);

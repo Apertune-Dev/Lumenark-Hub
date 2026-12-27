@@ -1010,7 +1010,7 @@ pub struct InviteRedeemRequest {
 }
 
 /// Optional invite-code creation body (desktop-client-support slice 3, H3).
-#[derive(Deserialize, Default)]
+#[derive(Deserialize)]
 pub struct InviteCodeCreateRequest {
     role: Option<String>,
 }
@@ -1286,20 +1286,17 @@ async fn delete_project(
 /// Create a single-use, 15-minute invite code for a project; owner-only
 /// (M4 design §2). The code is shown once; only its SHA-256 hash is stored.
 /// Optional JSON body `{"role": "view" | "comment+rate" | "edit"}` sets the
-/// role the code grants (desktop-client-support slice 3, H3); an absent or
-/// empty body grants "edit" (the pre-role behavior).
+/// role the code grants (desktop-client-support slice 3, H3); no body (or no
+/// JSON content type) grants "edit" (the pre-role behavior). The body is
+/// read through axum's `Json` extractor like every other endpoint.
 async fn create_project_invite_code(
     State(state): State<AppState>,
     Extension(key_id): Extension<Uuid>,
     Path(project_id): Path<Uuid>,
-    body: axum::body::Bytes,
+    req: Option<Json<InviteCodeCreateRequest>>,
 ) -> Result<Json<CodeResponse>, ApiError> {
-    let req: InviteCodeCreateRequest = if body.is_empty() {
-        InviteCodeCreateRequest::default()
-    } else {
-        serde_json::from_slice(&body).map_err(|_| ApiError::bad_request("invalid JSON body"))?
-    };
-    let role = match &req.role {
+    let requested = req.and_then(|Json(r)| r.role);
+    let role = match requested.as_deref() {
         None => "edit",
         Some(r) => {
             if MemberRole::parse(r).is_none() {
@@ -1307,7 +1304,7 @@ async fn create_project_invite_code(
                     "role must be view, comment+rate, or edit",
                 ));
             }
-            r.as_str()
+            r
         }
     };
     let mut conn = state.pool.acquire().await?;
