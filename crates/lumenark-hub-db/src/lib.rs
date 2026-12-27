@@ -1292,6 +1292,23 @@ pub async fn create_project(
     .await
 }
 
+/// Lock a project row against concurrent writers (push-serialization change,
+/// design §3): `SELECT … FOR UPDATE`. Every writer to a project's change log
+/// or membership takes this lock as the first statement of its transaction,
+/// so pushes, deletions, and authorization changes serialize per project and
+/// sequence numbers commit in assignment order. Returns false when the
+/// project row does not exist.
+pub async fn lock_project_row(
+    conn: &mut PgConnection,
+    project_id: Uuid,
+) -> Result<bool, sqlx::Error> {
+    let row = sqlx::query_scalar::<_, Uuid>("SELECT id FROM projects WHERE id = $1 FOR UPDATE")
+        .bind(project_id)
+        .fetch_optional(conn)
+        .await?;
+    Ok(row.is_some())
+}
+
 /// Find one project by id (including soft-deleted ones; callers check
 /// `deleted_at`).
 pub async fn find_project(

@@ -389,6 +389,13 @@ pub async fn join_project_with_invite_code(
         tx.commit().await?;
         return Err(IdentityError::InviteCodeExpired);
     }
+    // Push-serialization change (design §3, open point 2): authorization
+    // writers take the project row lock first, so a join serializes with
+    // pushes, deletions, and other membership changes. The project read
+    // below then happens under the lock.
+    if !db::lock_project_row(&mut tx, row.project_id).await? {
+        return Err(IdentityError::InvalidInviteCode);
+    }
     let project = db::find_project(&mut tx, row.project_id)
         .await?
         .ok_or(IdentityError::InvalidInviteCode)?;
@@ -460,6 +467,12 @@ pub async fn redeem_project_invite_code(
         db::record_invite_failure(&mut tx, row.id).await?;
         tx.commit().await?;
         return Err(IdentityError::InviteCodeExpired);
+    }
+    // Push-serialization change (design §3, open point 2): same project row
+    // lock as pushes; the project and membership reads below happen under
+    // it, so a redeem serializes with in-flight pushes and removals.
+    if !db::lock_project_row(&mut tx, row.project_id).await? {
+        return Err(IdentityError::InvalidInviteCode);
     }
     let project = db::find_project(&mut tx, row.project_id)
         .await?
