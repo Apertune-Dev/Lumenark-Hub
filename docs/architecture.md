@@ -57,12 +57,12 @@ project state, web-sized renditions, and the change log used for sync.
 
 | Component | Responsibility | Notes |
 |---|---|---|
-| **HTTP API server** | Authenticated endpoints for shares, projects, and sync; serves the web gallery. | Rust (tokio). HTTP framework selection is part of the implementation change. |
+| **HTTP API server** | Authenticated endpoints for shares, projects, and sync; serves the web gallery. | Rust (tokio) with axum (M1); gallery server-rendered with maud (M2, ADR-009). |
 | **Identity module** | Device key verification, owner enrollment, device pairing, key revocation. | Public keys only; private keys never leave the device (ADR-005). |
 | **Share manager** | Share creation, permission tiers, expiration, revocation, share link tokens. | Enforced server-side on every request. |
 | **Sync engine** | Change log, sync cursors, pull/push, conflict detection and resolution requests. | Change records with stable IDs, revisions, tombstones (ADR-006). |
-| **Rendition pipeline** | Generates and caches web-sized images (default max. 2048 px, JPEG/WebP) from uploaded photos. | Originals are never served to the gallery. |
-| **Web gallery frontend** | Browser UI for guests: grid/detail views, comments, ratings, color tags, display-name prompt. | Framework open (OQ-2). |
+| **Rendition pipeline** | Stores and serves web-sized renditions (default max. 2048 px, JPEG/WebP) uploaded pre-rendered by the Lumenark app. | Originals never reach the Hub (ADR-010); filesystem storage behind the `RenditionStore` trait (`lumenark-hub-storage`). |
+| **Web gallery frontend** | Browser UI for guests: grid/detail views, comments, ratings, color tags, display-name prompt. | Server-rendered Rust templates (maud, ADR-009); no node toolchain. |
 | **PostgreSQL** | System of record on the server: users/keys, shares, projects, photos, change log, cursors, audit log. | ADR-004. |
 
 ## Deployment

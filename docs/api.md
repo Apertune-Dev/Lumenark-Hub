@@ -111,3 +111,24 @@ create response. `tier` is `read`, `comment`, or `comment+rate`;
 (expiration is mandatory until OQ-5 is decided). Owner actions
 (`collection.create`, `photo.create`, `rendition.upload`, `share.create`,
 `share.revoke`) are written to the audit log.
+
+## Public gallery (`/s/{token}`)
+
+No signatures — the link token is the only credential. All gallery routes
+run behind share resolution: unknown or revoked tokens get `404 not_found`
+(no existence leak), expired shares get `410 share_expired`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /s/{token}` | Grid view (HTML): photos with renditions, paginated (`?page=`, `HUB_GALLERY_PAGE_SIZE` default 100), lazy-loaded images |
+| `GET /s/{token}/photos/{photo_id}` | Detail view (HTML): rendition, visible metadata, comment thread oldest first |
+| `GET /s/{token}/renditions/{photo_id}.{format}` | Rendition bytes (`image/jpeg` / `image/webp`) with `Cache-Control: public, max-age=31536000, immutable` and `ETag` (SHA-256); `If-None-Match` returns `304` |
+
+Photos outside the share's collection return `404` through any gallery
+route. Metadata rendering applies the share's `metadata_visibility.fields`
+allow-list; GPS/location keys are stripped unless the share has
+`allow_location: true` (web-gallery spec, metadata visibility). Pages are
+server-rendered HTML (maud templates, ADR-009) with escaped interpolation,
+alt text on every image, keyboard-operable native links, and WCAG AA
+contrast. Contribution endpoints (comments, ratings, color tags) arrive in
+the next slice under the same `/s/{token}/photos/{photo_id}/...` shape.

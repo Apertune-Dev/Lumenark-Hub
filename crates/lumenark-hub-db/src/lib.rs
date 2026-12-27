@@ -365,7 +365,7 @@ pub struct RenditionRow {
 }
 
 /// A row of `shares`.
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone, FromRow)]
 pub struct ShareRow {
     pub id: Uuid,
     pub collection_id: Uuid,
@@ -606,6 +606,98 @@ pub async fn list_shares_for_owner(
          ORDER BY s.created_at DESC, s.id",
     )
     .bind(owner_user_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// A photo row joined with its preferred rendition for gallery display
+/// (M2 design §5): WebP preferred over JPEG.
+#[derive(Debug, FromRow)]
+pub struct GalleryPhotoRow {
+    pub id: Uuid,
+    pub title: String,
+    pub caption: String,
+    pub capture_time: Option<DateTime<Utc>>,
+    pub metadata: serde_json::Value,
+    pub format: String,
+    pub storage_key: String,
+    pub sha256: String,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Count photos of a collection that have at least one rendition.
+pub async fn count_gallery_photos(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM photos p
+         WHERE p.collection_id = $1
+           AND EXISTS (SELECT 1 FROM renditions r WHERE r.photo_id = p.id)",
+    )
+    .bind(collection_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// List one gallery page of a collection: photos with their preferred
+/// rendition (WebP first), oldest first (M2 design §5).
+pub async fn list_gallery_page(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<GalleryPhotoRow>, sqlx::Error> {
+    sqlx::query_as::<_, GalleryPhotoRow>(
+        "SELECT p.id, p.title, p.caption, p.capture_time, p.metadata,
+                r.format, r.storage_key, r.sha256, r.width, r.height
+         FROM photos p
+         JOIN LATERAL (
+             SELECT format, storage_key, sha256, width, height
+             FROM renditions
+             WHERE photo_id = p.id
+             ORDER BY CASE format WHEN 'webp' THEN 0 ELSE 1 END
+             LIMIT 1
+         ) r ON true
+         WHERE p.collection_id = $1
+         ORDER BY p.created_at, p.id
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(collection_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(conn)
+    .await
+}
+
+/// A row of `comments` (M2 design §2).
+#[derive(Debug, FromRow)]
+pub struct CommentRow {
+    pub id: Uuid,
+    pub share_id: Uuid,
+    pub photo_id: Uuid,
+    pub author_name: String,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+    pub revision: i32,
+    pub tombstone: bool,
+}
+
+/// List the visible comment thread of a photo within a share, oldest first.
+pub async fn list_comments(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+) -> Result<Vec<CommentRow>, sqlx::Error> {
+    sqlx::query_as::<_, CommentRow>(
+        "SELECT id, share_id, photo_id, author_name, body, created_at, revision, tombstone
+         FROM comments
+         WHERE share_id = $1 AND photo_id = $2 AND NOT tombstone
+         ORDER BY created_at, id",
+    )
+    .bind(share_id)
+    .bind(photo_id)
     .fetch_all(conn)
     .await
 }

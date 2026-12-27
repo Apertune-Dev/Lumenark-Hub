@@ -78,6 +78,18 @@ impl TestClient {
         Self::enroll_with(state).await
     }
 
+    /// Build a client with a custom gallery page size.
+    pub async fn with_page_size(pool: PgPool, page_size: usize) -> (Self, String) {
+        let state = AppState::new(
+            pool,
+            1000,
+            Arc::new(MemoryStore::default()),
+            10 * 1024 * 1024,
+        )
+        .with_gallery_page_size(page_size);
+        Self::enroll_with(state).await
+    }
+
     async fn enroll_with(state: AppState) -> (Self, String) {
         let app = router(state);
         let mut secret = [0u8; 32];

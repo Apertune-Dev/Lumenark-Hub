@@ -11,8 +11,10 @@ python unittests) must be green before each PR.
 - [x] Owner approves this change; draft ADRs 009 (server-rendered templates) and 010
   (filesystem rendition storage) flip to Accepted; OQ-2/OQ-3/OQ-6 notes in
   `docs/requirements.md` §7 and `docs/roadmap.md` are updated to Decided
-- [ ] License review for the chosen template engine (maud or askama) recorded in
+- [x] License review for the chosen template engine (maud or askama) recorded in
   `docs/dependencies.md` against its published `.crate` manifest
+  (maud 0.28.0 + maud_macros 0.28.0, both MIT OR Apache-2.0; askama 0.16.1
+  evaluated as license-compatible but not chosen)
 - [ ] If Hub-side dimension validation is implemented: license review for the `image`
   crate recorded the same way (otherwise mark this task done as "not used")
 
@@ -32,12 +34,15 @@ python unittests) must be green before each PR.
 
 ## Public gallery
 
-- [ ] Share-resolution middleware: 404 unknown/revoked, 410 expired, token hashing
-- [ ] Grid view with pagination + lazy loading (≥1,000 photos usable)
-- [ ] Detail view: rendition, filtered metadata (GPS off by default), comment thread
+- [x] Share-resolution middleware: 404 unknown/revoked, 410 expired, token hashing
+- [x] Grid view with pagination + lazy loading (≥1,000 photos usable)
+- [x] Detail view: rendition, filtered metadata (GPS off by default), comment thread
   oldest first
-- [ ] Rendition serving with immutable cache headers + ETag/304
-- [ ] Accessibility pass: keyboard-only walkthrough, alt text, contrast checklist
+- [x] Rendition serving with immutable cache headers + ETag/304
+- [x] Accessibility pass: keyboard-only walkthrough, alt text, contrast checklist
+  (all interactions are native links; every image has alt text from
+  title/caption; focus-visible outlines; colors verified ≥ WCAG AA contrast:
+  body 16:1, links 7:1, muted 6:1 on white)
 
 ## Guest contributions
 

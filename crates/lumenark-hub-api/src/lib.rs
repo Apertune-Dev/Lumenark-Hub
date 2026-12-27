@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod gallery;
 pub mod routes;
 
 use governor::DefaultKeyedRateLimiter;
@@ -77,8 +78,9 @@ impl AppState {
     }
 }
 
-/// Build the full router (API under `/api/v1`; the public gallery under
-/// `/s` arrives with M2 slice 3).
+/// Build the full router: API under `/api/v1`, public gallery under `/s`.
 pub fn router(state: AppState) -> axum::Router {
-    routes::router(state)
+    let api = routes::router(state.clone());
+    let gallery = gallery::router(state);
+    api.nest("/s", gallery)
 }
