@@ -328,6 +328,19 @@ pub async fn mark_recovery_code_used(conn: &mut PgConnection, id: Uuid) -> Resul
     Ok(())
 }
 
+/// Invalidate all active recovery codes of a user (desktop-client-support
+/// slice 5, H7: recovery-code rotation).
+pub async fn invalidate_recovery_codes_of_user(
+    conn: &mut PgConnection,
+    user_id: Uuid,
+) -> Result<(), sqlx::Error> {
+    sqlx::query("UPDATE recovery_codes SET used_at = now() WHERE user_id = $1 AND used_at IS NULL")
+        .bind(user_id)
+        .execute(conn)
+        .await?;
+    Ok(())
+}
+
 /// Append an audit log entry (platform spec, audit log).
 pub async fn record_audit(
     conn: &mut PgConnection,
@@ -607,6 +620,21 @@ pub async fn find_rendition(
     .bind(format)
     .fetch_optional(conn)
     .await
+}
+
+/// Delete one rendition row. Returns true when a row was removed. The caller
+/// deletes the file from the object store itself (best effort, after commit).
+pub async fn delete_rendition(
+    conn: &mut PgConnection,
+    photo_id: Uuid,
+    format: &str,
+) -> Result<bool, sqlx::Error> {
+    let result = sqlx::query("DELETE FROM renditions WHERE photo_id = $1 AND format = $2")
+        .bind(photo_id)
+        .bind(format)
+        .execute(conn)
+        .await?;
+    Ok(result.rows_affected() > 0)
 }
 
 /// Create a share and return its id. The caller generates the link token and

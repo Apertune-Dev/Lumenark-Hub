@@ -227,14 +227,26 @@ pub async fn revoke_key(
     Ok(revoked)
 }
 
+/// Result of a successful recovery (desktop-client-support slice 5, H7):
+/// the new key id and a freshly generated recovery code, so recovering
+/// twice in a row works.
+#[derive(Debug)]
+pub struct Recovery {
+    pub key_id: Uuid,
+    /// Plaintext recovery code, returned exactly once (design §7).
+    pub recovery_code: String,
+}
+
 /// Recover from lost keys: redeem the one-time recovery code, revoke all
-/// existing keys, and register a new owner key (design §7).
+/// existing keys, register a new owner key, and — in the same transaction —
+/// generate and store a NEW recovery code (H7), so a second loss of all
+/// keys does not lock the owner out permanently.
 pub async fn recover(
     conn: &mut PgConnection,
     code: &str,
     api_key: &str,
     label: &str,
-) -> Result<Uuid, IdentityError> {
+) -> Result<Recovery, IdentityError> {
     let key_bytes = check_api_key(api_key)?;
     let mut tx = conn.begin().await?;
     let row = db::find_active_recovery_code(&mut tx, &code_hash(code))
@@ -250,9 +262,39 @@ pub async fn recover(
         "bearer-v1",
     )
     .await?;
+    // H7: issue the next recovery code in the same transaction.
+    let recovery_code = generate_code::<RECOVERY_CODE_BYTES>();
+    db::insert_recovery_code(&mut tx, row.user_id, &code_hash(&recovery_code)).await?;
     db::record_audit(&mut tx, Some(key_id), "recover", Some(row.user_id)).await?;
     tx.commit().await?;
-    Ok(key_id)
+    Ok(Recovery {
+        key_id,
+        recovery_code,
+    })
+}
+
+/// Replace the active recovery code (desktop-client-support slice 5, H7).
+/// Owner-only: the API layer guards Hub ownership before calling. All
+/// active codes of the user are invalidated and a new one is created and
+/// returned once. The code is never written to the audit log.
+pub async fn rotate_recovery_code(
+    conn: &mut PgConnection,
+    actor_key_id: Uuid,
+) -> Result<String, IdentityError> {
+    let key = require_active_key(conn, actor_key_id).await?;
+    let mut tx = conn.begin().await?;
+    db::invalidate_recovery_codes_of_user(&mut tx, key.user_id).await?;
+    let recovery_code = generate_code::<RECOVERY_CODE_BYTES>();
+    db::insert_recovery_code(&mut tx, key.user_id, &code_hash(&recovery_code)).await?;
+    db::record_audit(
+        &mut tx,
+        Some(actor_key_id),
+        "recovery.rotated",
+        Some(key.user_id),
+    )
+    .await?;
+    tx.commit().await?;
+    Ok(recovery_code)
 }
 
 /// Authenticate a bearer API key (M3.5 design §5): validate the format,
@@ -311,6 +353,7 @@ pub async fn create_project_invite_code(
 /// slice 2, H1): the new user's first device key and the project.
 #[derive(Debug)]
 pub struct JoinedProject {
+    pub user_id: Uuid,
     pub key_id: Uuid,
     pub project_id: Uuid,
 }
@@ -386,6 +429,7 @@ pub async fn join_project_with_invite_code(
     .await?;
     tx.commit().await?;
     Ok(JoinedProject {
+        user_id,
         key_id,
         project_id: row.project_id,
     })

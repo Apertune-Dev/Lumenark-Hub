@@ -16,6 +16,7 @@ use uuid::Uuid;
 const KEY_A: &str = "0101010101010101010101010101010101010101010101010101010101010101";
 const KEY_B: &str = "0202020202020202020202020202020202020202020202020202020202020202";
 const KEY_C: &str = "0303030303030303030303030303030303030303030303030303030303030303";
+const KEY_D: &str = "0404040404040404040404040404040404040404040404040404040404040404";
 
 fn key_hash(api_key: &str) -> Vec<u8> {
     sha256_bytes(&from_hex(api_key).unwrap()).to_vec()
@@ -128,9 +129,11 @@ async fn recovery_revokes_old_keys_and_is_single_use(pool: PgPool) {
         .await
         .unwrap();
 
-    let new_key = recover(&mut conn, &enrollment.recovery_code, KEY_C, "new-device")
+    // H7: recover returns the new key id AND a fresh recovery code.
+    let recovery = recover(&mut conn, &enrollment.recovery_code, KEY_C, "new-device")
         .await
         .unwrap();
+    let new_key = recovery.key_id;
     let keys = list_keys(&mut conn, new_key).await.unwrap();
     assert_eq!(keys.len(), 3);
     assert_eq!(keys.iter().filter(|k| k.revoked_at.is_some()).count(), 2);
@@ -142,15 +145,25 @@ async fn recovery_revokes_old_keys_and_is_single_use(pool: PgPool) {
     let err = list_keys(&mut conn, paired).await.unwrap_err();
     assert!(matches!(err, IdentityError::KeyRevoked));
 
-    // The recovery code is single-use.
+    // The redeemed recovery code is single-use.
     let err = recover(&mut conn, &enrollment.recovery_code, KEY_A, "again")
         .await
         .unwrap_err();
     assert!(matches!(err, IdentityError::InvalidRecoveryCode));
 
+    // H7: the NEW code returned by the first recovery works, so a second
+    // loss of all keys does not lock the owner out permanently. (A fresh
+    // key is needed: revoked keys keep their hash, which is unique.)
+    let second = recover(&mut conn, &recovery.recovery_code, KEY_D, "second-loss")
+        .await
+        .unwrap();
+    assert_ne!(second.key_id, new_key);
+    let keys = list_keys(&mut conn, second.key_id).await.unwrap();
+    assert_eq!(keys.iter().filter(|k| k.revoked_at.is_none()).count(), 1);
+
     assert_eq!(
         db::count_audit_actions(&mut conn, "recover").await.unwrap(),
-        1
+        2
     );
 }
 

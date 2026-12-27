@@ -81,6 +81,23 @@ pub struct KeyIdResponse {
     key_id: Uuid,
 }
 
+/// Response of `POST /api/v1/recover` (H7): the new key id plus a NEW
+/// recovery code, created in the same transaction and shown exactly once.
+#[derive(Serialize)]
+pub struct RecoverResponse {
+    key_id: Uuid,
+    recovery_code: String,
+    warning: &'static str,
+}
+
+/// Response of `POST /api/v1/recovery-code` (H7, Hub owner only): the
+/// replacement recovery code, shown exactly once.
+#[derive(Serialize)]
+pub struct RecoveryCodeResponse {
+    recovery_code: String,
+    warning: &'static str,
+}
+
 const RECOVERY_WARNING: &str = "Store this recovery code offline now; it is shown only \
      once. Losing all device keys without it locks you out (identity spec).";
 
@@ -277,6 +294,9 @@ pub fn router(state: AppState) -> Router {
 
     let authed = Router::new()
         .route("/pairing-codes", post(create_pairing_code))
+        // Desktop-client-support slice 5 (H7): Hub owner only; replaces the
+        // active recovery code, returned exactly once.
+        .route("/recovery-code", post(rotate_recovery_code))
         .route("/keys", get(list_keys))
         .route("/keys/{id}", delete(revoke_key))
         .route("/audit", get(list_audit))
@@ -445,10 +465,32 @@ async fn pair(
 async fn recover(
     State(state): State<AppState>,
     Json(req): Json<RecoverRequest>,
-) -> Result<Json<KeyIdResponse>, ApiError> {
+) -> Result<Json<RecoverResponse>, ApiError> {
     let mut conn = state.pool.acquire().await?;
-    let key_id = identity::recover(&mut conn, &req.code, &req.api_key, &req.label).await?;
-    Ok(Json(KeyIdResponse { key_id }))
+    // H7: the redeemed code is used up; a NEW recovery code is created in the
+    // same transaction and returned exactly once, so a second loss of all keys
+    // does not lock the owner out permanently.
+    let recovery = identity::recover(&mut conn, &req.code, &req.api_key, &req.label).await?;
+    Ok(Json(RecoverResponse {
+        key_id: recovery.key_id,
+        recovery_code: recovery.recovery_code,
+        warning: RECOVERY_WARNING,
+    }))
+}
+
+/// Hub owner only (H7): replace the active recovery code. The new code is
+/// returned exactly once; the old one stops working immediately.
+async fn rotate_recovery_code(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+) -> Result<Json<RecoveryCodeResponse>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    require_hub_owner(&mut conn, key_id).await?;
+    let code = identity::rotate_recovery_code(&mut conn, key_id).await?;
+    Ok(Json(RecoveryCodeResponse {
+        recovery_code: code,
+        warning: RECOVERY_WARNING,
+    }))
 }
 
 async fn create_pairing_code(
@@ -623,8 +665,14 @@ async fn upload_rendition(
         eprintln!("lumenark-hub: storage error: {err}");
         ApiError::internal("storage error")
     })?;
+    // H6: uploading one format removes the other format of that photo, so
+    // an old WebP cannot hide a newly uploaded JPEG (and vice versa). The
+    // row change is transactional with the upsert; the replaced file is
+    // deleted best effort after commit.
+    let other_format = if format == "jpeg" { "webp" } else { "jpeg" };
+    let mut tx = conn.begin().await?;
     db::upsert_rendition(
-        &mut conn,
+        &mut tx,
         photo_id,
         format,
         query.width as i32,
@@ -634,7 +682,17 @@ async fn upload_rendition(
         &storage_key,
     )
     .await?;
-    db::record_audit(&mut conn, Some(key_id), "rendition.upload", Some(photo_id)).await?;
+    let replaced = db::find_rendition(&mut tx, photo_id, other_format).await?;
+    if replaced.is_some() {
+        db::delete_rendition(&mut tx, photo_id, other_format).await?;
+    }
+    db::record_audit(&mut tx, Some(key_id), "rendition.upload", Some(photo_id)).await?;
+    tx.commit().await?;
+    if let Some(old) = replaced {
+        if old.storage_key != storage_key {
+            let _ = state.store.delete(&old.storage_key).await;
+        }
+    }
 
     let row = db::find_rendition(&mut conn, photo_id, format)
         .await?
@@ -1386,6 +1444,15 @@ async fn redeem_project_invitation(
 ) -> Result<Json<InviteRedeemedResponse>, ApiError> {
     let mut conn = state.pool.acquire().await?;
     let project_id = identity::redeem_project_invite_code(&mut conn, &req.code, key_id).await?;
+    // H5: hint to the affected user (all of their open streams).
+    let key = authed_key(&mut conn, key_id).await?;
+    events::publish(
+        &state,
+        events::EventHint::Membership {
+            project_id,
+            user_id: key.user_id,
+        },
+    );
     Ok(Json(InviteRedeemedResponse { project_id }))
 }
 
@@ -1414,6 +1481,14 @@ async fn join_project_invitation(
         display_name,
     )
     .await?;
+    // H5: hint to the new member's user.
+    events::publish(
+        &state,
+        events::EventHint::Membership {
+            project_id: joined.project_id,
+            user_id: joined.user_id,
+        },
+    );
     Ok(Json(InviteJoinedResponse {
         key_id: joined.key_id,
         project_id: joined.project_id,
@@ -1460,6 +1535,14 @@ async fn remove_project_collaborator(
         Some(target_key_id),
     )
     .await?;
+    // H5: hint to the removed user, so their clients learn access ended.
+    events::publish(
+        &state,
+        events::EventHint::Membership {
+            project_id,
+            user_id: target.user_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1493,6 +1576,14 @@ async fn update_collaborator_role(
         Some(target_key_id),
     )
     .await?;
+    // H5: hint to the affected user (role changed).
+    events::publish(
+        &state,
+        events::EventHint::Membership {
+            project_id,
+            user_id: target.user_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1523,6 +1614,14 @@ async fn leave_project(
         Some(project_id),
     )
     .await?;
+    // H5: hint to the departing user's other streams.
+    events::publish(
+        &state,
+        events::EventHint::Membership {
+            project_id,
+            user_id: key.user_id,
+        },
+    );
     Ok(StatusCode::NO_CONTENT)
 }
 
@@ -1623,14 +1722,14 @@ pub struct PushChange {
 /// capability: view < comment+rate < edit. The project owner always has
 /// all rights and is not represented by this enum.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
-enum MemberRole {
+pub(crate) enum MemberRole {
     View,
     CommentRate,
     Edit,
 }
 
 impl MemberRole {
-    fn parse(s: &str) -> Option<Self> {
+    pub(crate) fn parse(s: &str) -> Option<Self> {
         match s {
             "view" => Some(Self::View),
             "comment+rate" => Some(Self::CommentRate),
@@ -2218,10 +2317,20 @@ async fn create_file_request(
         ));
     }
     let mut conn = state.pool.acquire().await?;
+    let key = authed_key(&mut conn, key_id).await?;
     member_project(&mut conn, key_id, project_id).await?;
     let id = db::create_file_request(&mut conn, project_id, req.record_id, &req.file_kind, key_id)
         .await?;
     db::record_audit(&mut conn, Some(key_id), "file_request_created", Some(id)).await?;
+    // H5: hint to the other members with the edit role (not the requester).
+    events::publish(
+        &state,
+        events::EventHint::FileRequested {
+            project_id,
+            request_id: id,
+            requester_user_id: key.user_id,
+        },
+    );
     let row = db::find_file_request(&mut conn, id)
         .await?
         .ok_or_else(|| ApiError::internal("file request vanished after insert"))?;
@@ -2315,6 +2424,17 @@ async fn upload_file_request_file(
         Some(request_id),
     )
     .await?;
+    // H5: hint to the requester's user only, so their client can pull.
+    if let Some(requester) = db::find_device_key(&mut conn, request.requested_by_key_id).await? {
+        events::publish(
+            &state,
+            events::EventHint::FileReady {
+                project_id: request.project_id,
+                request_id,
+                requester_user_id: requester.user_id,
+            },
+        );
+    }
     let row = db::find_file_request(&mut conn, request_id)
         .await?
         .ok_or_else(|| ApiError::internal("file request vanished after update"))?;

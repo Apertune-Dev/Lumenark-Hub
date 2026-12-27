@@ -1,8 +1,10 @@
-//! Server-initiated change notifications (change-notifications design):
-//! an authenticated SSE stream per API key carrying *hints* that a
-//! project's change log grew. Hints never carry change payloads; clients
-//! pull the records over the existing REST pull, which remains the
-//! authoritative sync path (delta spec: "Server Change Notifications").
+//! Server-initiated change notifications (change-notifications design;
+//! desktop-client-support slice 5, H5): an authenticated SSE stream per API
+//! key carrying *hints* — that a project's change log grew, that a file was
+//! requested or became ready, that a membership changed, or that a share
+//! received gallery feedback. Hints never carry payloads; clients pull the
+//! records over the existing REST APIs, which remain the authoritative sync
+//! path. Each stream task filters hints by audience before forwarding.
 
 use axum::Extension;
 use axum::extract::State;
@@ -18,13 +20,32 @@ use uuid::Uuid;
 
 use crate::AppState;
 use crate::error::ApiError;
+use crate::routes::MemberRole;
 
-/// A hint that a project's change log grew to `seq`. Published by change-log
-/// writers (push, project deletion) after their transaction commits.
+/// A hint published to all open streams; each stream task filters it by
+/// audience before forwarding (desktop-client-support slice 5, H5).
 #[derive(Clone, Debug)]
-pub struct ChangeHint {
-    pub project_id: Uuid,
-    pub seq: i64,
+pub enum EventHint {
+    /// A project's change log grew to `seq`. Audience: project members.
+    Changes { project_id: Uuid, seq: i64 },
+    /// A file request was created. Audience: project members with the edit
+    /// role, except the requester's user.
+    FileRequested {
+        project_id: Uuid,
+        request_id: Uuid,
+        requester_user_id: Uuid,
+    },
+    /// A file request was fulfilled. Audience: the requester's user only.
+    FileReady {
+        project_id: Uuid,
+        request_id: Uuid,
+        requester_user_id: Uuid,
+    },
+    /// A membership was added, removed, left, or changed role. Audience:
+    /// the affected user only.
+    Membership { project_id: Uuid, user_id: Uuid },
+    /// A guest contributed to a share. Audience: the share owner's user only.
+    Feedback { share_id: Uuid, owner_user_id: Uuid },
 }
 
 /// Messages a stream task sends to the SSE encoder. Kept separate from
@@ -36,6 +57,14 @@ pub enum StreamMsg {
     Head { project_id: Uuid, seq: i64 },
     /// The project's log grew to `seq`.
     Changes { project_id: Uuid, seq: i64 },
+    /// A file request was created (H5).
+    FileRequested { project_id: Uuid, request_id: Uuid },
+    /// A file request was fulfilled (H5).
+    FileReady { project_id: Uuid, request_id: Uuid },
+    /// The user's membership changed (H5).
+    Membership { project_id: Uuid },
+    /// The user's share received gallery feedback (H5).
+    Feedback { share_id: Uuid },
     /// Heartbeat comment keeping intermediaries from dropping idle streams.
     Ping,
 }
@@ -43,8 +72,13 @@ pub enum StreamMsg {
 /// Publish a hint to all open streams. Fire-and-forget: with no open
 /// streams the send fails and is ignored (hints are best-effort; the next
 /// pull recovers everything).
+pub fn publish(state: &AppState, hint: EventHint) {
+    let _ = state.events_tx.send(hint);
+}
+
+/// Publish a change-log growth hint (existing call sites).
 pub fn publish_hint(state: &AppState, project_id: Uuid, seq: i64) {
-    let _ = state.events_tx.send(ChangeHint { project_id, seq });
+    publish(state, EventHint::Changes { project_id, seq });
 }
 
 /// Guard accounting one open stream against the per-key cap; the count is
@@ -109,6 +143,24 @@ pub async fn events_handler(
             StreamMsg::Changes { project_id, seq } => Event::default()
                 .event("changes")
                 .data(serde_json::json!({"project_id": project_id, "seq": seq}).to_string()),
+            StreamMsg::FileRequested {
+                project_id,
+                request_id,
+            } => Event::default().event("file_requested").data(
+                serde_json::json!({"project_id": project_id, "request_id": request_id}).to_string(),
+            ),
+            StreamMsg::FileReady {
+                project_id,
+                request_id,
+            } => Event::default().event("file_ready").data(
+                serde_json::json!({"project_id": project_id, "request_id": request_id}).to_string(),
+            ),
+            StreamMsg::Membership { project_id } => Event::default()
+                .event("membership")
+                .data(serde_json::json!({"project_id": project_id}).to_string()),
+            StreamMsg::Feedback { share_id } => Event::default()
+                .event("feedback")
+                .data(serde_json::json!({"share_id": share_id}).to_string()),
             StreamMsg::Ping => Event::default().comment("ping"),
         })
     });
@@ -128,34 +180,109 @@ async fn send_head(
     tx.send(StreamMsg::Head { project_id, seq }).await.is_ok()
 }
 
-/// Handle one broadcast hint: forward it when the key still collaborates
-/// on the project (re-checked at send time so removals take effect
-/// immediately, design §3). Returns false when the client is gone.
-async fn handle_hint(
+/// Audience check for `file_requested` (H5): project members with the edit
+/// role; the owner has all rights. The requester's own user is excluded by
+/// the caller.
+async fn can_receive_file_requested(
+    conn: &mut sqlx::PgConnection,
+    project_id: Uuid,
+    key_id: Uuid,
+    user_id: Uuid,
+) -> bool {
+    match db::membership_state(conn, project_id, key_id).await {
+        Ok(db::MembershipState::Owner) => true,
+        Ok(db::MembershipState::Member) => {
+            matches!(
+                db::member_role(conn, project_id, user_id).await,
+                Ok(Some(role)) if MemberRole::parse(&role) == Some(MemberRole::Edit)
+            )
+        }
+        _ => false,
+    }
+}
+
+/// Handle one broadcast hint: forward it when the stream's audience matches
+/// (H5), re-checking membership at send time so removals take effect
+/// immediately. Returns false when the client is gone.
+async fn handle_event(
     conn: &mut sqlx::PgConnection,
     member_of: &mut HashSet<Uuid>,
     key_id: Uuid,
-    hint: ChangeHint,
+    user_id: Uuid,
+    hint: EventHint,
     tx: &mpsc::Sender<StreamMsg>,
 ) -> bool {
-    if !member_of.contains(&hint.project_id) {
-        return true;
-    }
-    match db::is_project_member(conn, hint.project_id, key_id).await {
-        Ok(true) => tx
-            .send(StreamMsg::Changes {
-                project_id: hint.project_id,
-                seq: hint.seq,
+    match hint {
+        EventHint::Changes { project_id, seq } => {
+            if !member_of.contains(&project_id) {
+                return true;
+            }
+            match db::is_project_member(conn, project_id, key_id).await {
+                Ok(true) => tx
+                    .send(StreamMsg::Changes { project_id, seq })
+                    .await
+                    .is_ok(),
+                Ok(false) => {
+                    member_of.remove(&project_id);
+                    true
+                }
+                Err(err) => {
+                    eprintln!("lumenark-hub: events membership error: {err}");
+                    true
+                }
+            }
+        }
+        EventHint::FileRequested {
+            project_id,
+            request_id,
+            requester_user_id,
+        } => {
+            if user_id == requester_user_id {
+                return true;
+            }
+            match can_receive_file_requested(conn, project_id, key_id, user_id).await {
+                true => tx
+                    .send(StreamMsg::FileRequested {
+                        project_id,
+                        request_id,
+                    })
+                    .await
+                    .is_ok(),
+                false => true,
+            }
+        }
+        EventHint::FileReady {
+            project_id,
+            request_id,
+            requester_user_id,
+        } => {
+            if user_id != requester_user_id {
+                return true;
+            }
+            tx.send(StreamMsg::FileReady {
+                project_id,
+                request_id,
             })
             .await
-            .is_ok(),
-        Ok(false) => {
-            member_of.remove(&hint.project_id);
-            true
+            .is_ok()
         }
-        Err(err) => {
-            eprintln!("lumenark-hub: events membership error: {err}");
-            true
+        EventHint::Membership {
+            project_id,
+            user_id: affected,
+        } => {
+            if user_id != affected {
+                return true;
+            }
+            tx.send(StreamMsg::Membership { project_id }).await.is_ok()
+        }
+        EventHint::Feedback {
+            share_id,
+            owner_user_id,
+        } => {
+            if user_id != owner_user_id {
+                return true;
+            }
+            tx.send(StreamMsg::Feedback { share_id }).await.is_ok()
         }
     }
 }
@@ -204,6 +331,18 @@ pub async fn run_event_stream(
             return;
         }
     };
+    // The stream's user (H5 audiences are per user, not per key).
+    let user_id = match db::find_device_key(&mut conn, key_id).await {
+        Ok(Some(key)) => key.user_id,
+        Ok(None) => {
+            eprintln!("lumenark-hub: events stream key vanished");
+            return;
+        }
+        Err(err) => {
+            eprintln!("lumenark-hub: events stream db error: {err}");
+            return;
+        }
+    };
     db::record_audit(&mut conn, Some(key_id), "events.connect", Some(key_id))
         .await
         .ok();
@@ -234,7 +373,7 @@ pub async fn run_event_stream(
             hint = hints.recv() => {
                 match hint {
                     Ok(hint) => {
-                        if !handle_hint(&mut conn, &mut member_of, key_id, hint, &tx).await {
+                        if !handle_event(&mut conn, &mut member_of, key_id, user_id, hint, &tx).await {
                             break;
                         }
                     }

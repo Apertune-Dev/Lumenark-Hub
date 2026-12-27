@@ -86,8 +86,9 @@ pub struct AppState {
     /// `tls_required`. Default on; `HUB_REQUIRE_TLS=0` disables.
     pub require_tls: bool,
     /// Change-notification broadcast sender (change-notifications design
-    /// §4): push paths publish hints here; stream tasks subscribe.
-    pub events_tx: tokio::sync::broadcast::Sender<events::ChangeHint>,
+    /// §4; desktop-client-support slice 5, H5): push paths publish hints
+    /// here; stream tasks subscribe and filter by audience.
+    pub events_tx: tokio::sync::broadcast::Sender<events::EventHint>,
     /// Open notification streams per API key (stream cap accounting).
     pub event_stream_counts: Arc<Mutex<HashMap<uuid::Uuid, usize>>>,
     /// Concurrent notification streams allowed per API key

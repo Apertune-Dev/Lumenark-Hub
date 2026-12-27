@@ -44,8 +44,14 @@ async fn gallery_serves_grid_detail_and_rendition(pool: PgPool) {
     assert!(html.contains("Sunset"));
     assert!(html.contains("No comments yet."));
 
-    // Rendition serving with cache headers and ETag.
-    let request = Request::get(format!("/s/{token}/renditions/{photo}.webp"))
+    // H6: the grid embeds the content version in the rendition URL.
+    let marker = format!("/s/{token}/renditions/{photo}.webp?v=");
+    let start = html.find(&marker).expect("grid rendition link carries ?v=") + marker.len();
+    let version = html[start..start + 16].to_string();
+
+    // Rendition serving with cache headers and ETag. The current ?v=
+    // gets the year-long immutable cache (H6).
+    let request = Request::get(format!("/s/{token}/renditions/{photo}.webp?v={version}"))
         .body(Body::empty())
         .unwrap();
     let response = client.send(request).await;
@@ -73,8 +79,26 @@ async fn gallery_serves_grid_detail_and_rendition(pool: PgPool) {
         .unwrap();
     assert_eq!(bytes.as_ref(), fake_webp().as_slice());
 
+    // H6: without ?v= (or with a stale one) the response is no-cache, so
+    // old links still work and pick up a replaced picture.
+    for url in [
+        format!("/s/{token}/renditions/{photo}.webp"),
+        format!("/s/{token}/renditions/{photo}.webp?v=0000000000000000"),
+    ] {
+        let request = Request::get(url).body(Body::empty()).unwrap();
+        let response = client.send(request).await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let cache = response
+            .headers()
+            .get(header::CACHE_CONTROL)
+            .unwrap()
+            .to_str()
+            .unwrap();
+        assert_eq!(cache, "no-cache");
+    }
+
     // Conditional request returns 304.
-    let request = Request::get(format!("/s/{token}/renditions/{photo}.webp"))
+    let request = Request::get(format!("/s/{token}/renditions/{photo}.webp?v={version}"))
         .header(header::IF_NONE_MATCH, &etag)
         .body(Body::empty())
         .unwrap();
