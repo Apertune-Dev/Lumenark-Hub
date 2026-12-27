@@ -10,8 +10,10 @@ ADR-012) replaced the shipped request-signing mechanism before M4 built on it. M
 (collaboration & sync) is complete and archived — Hub-side collaborative projects,
 invitations, change log with sync cursors, idempotent push/pull, baseline snapshots,
 field-level conflict detection, and store-and-forward file requests; its blocking open
-questions (OQ-1, OQ-8) were decided on 2026-12-27. Conflict *resolution* (the user
-dialog and resolution flows) is M5.
+questions (OQ-1, OQ-8) were decided on 2026-12-27. M5 (conflict resolution) is
+proposed — see the [milestone table](#milestones) and the
+[change proposal](../openspec/changes/m5-conflict-resolution/proposal.md); its design
+questions (OQ-9…OQ-13) were decided on 2026-12-27.
 
 ## Milestones
 
@@ -22,7 +24,7 @@ dialog and resolution flows) is M5.
 | M3: Sharing | Share management (change tier/expiration, contribution counts), guest contribution lifecycle (in-session guest edit/delete, owner moderation with tombstones), photo removal for live shares; desktop Share dialog (Lumenark repo) and catalog feedback sync (M4) excluded | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-sharing/proposal.md) |
 | M3.5: Bearer API key auth | Replace ed25519-v1 request signing with client-generated bearer API keys (ADR-012): auth middleware, enrollment/pairing/recovery request shapes, hash-only key storage, CLI, all signed-request tests, `docs/api.md` auth section | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-5-bearer-auth/proposal.md) |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m4-collaboration-sync/proposal.md) |
-| M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📋 Planned |
+| M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | 📝 Proposal in review — [change](../openspec/changes/m5-conflict-resolution/proposal.md) |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📋 Planned |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
@@ -35,7 +37,8 @@ These need an ADR (or an answer in [`requirements.md`](requirements.md) §7) bef
 affected milestone starts:
 
 None currently — OQ-1 and OQ-8 were decided on 2026-12-27 (recorded in
-[`requirements.md`](requirements.md) §7) and unblock M4.
+[`requirements.md`](requirements.md) §7) and unblocked M4; OQ-9…OQ-13 were decided on
+2026-12-27 with the M5 proposal and unblock M5.
 
 Decided since the initial draft (recorded as ADRs): guest contributions are per-author
 annotations synced to the owner (ADR-007); shares are live views of their source
@@ -50,11 +53,16 @@ Lumenark-app concern; OQ-7 — notifications deferred past M3 (channel undefined
 Decided 2026-12-27 with the M4 proposal: OQ-1 — original-file sync is opt-in per
 project, default off; OQ-8 — file requests are collaborators-only, cache TTL is
 per-project configurable (default 1 day), requests queue until a holder is online, and
-project entries stay re-fetchable after TTL expiry.
+project entries stay re-fetchable after TTL expiry. Decided 2026-12-27 with the M5
+proposal: OQ-9 — overwrite resolutions reach the Hub as a marker on re-push; OQ-10 —
+non-storing outcomes are reported via a lightweight audit endpoint; OQ-11 — conflict
+state stays stateless with audit-logged detections and resolutions; OQ-12 — resolution
+change records carry a nullable `resolution` column; OQ-13 — stay-out-of-sync
+deferrals remain client-local.
 
 ## Known gaps
 
-- M1–M3 are complete on `main`; M4–M6 requirements remain unverified
+- M1–M4 are complete on `main`; M5–M6 requirements remain unverified
   against running code.
 - The Lumenark desktop app does not yet expose the Share dialog, Hub connection settings,
   conflict resolution dialog, or the "adopt guest rating/label" action (ADR-007) — those
