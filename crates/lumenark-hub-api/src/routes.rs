@@ -282,6 +282,9 @@ pub fn router(state: AppState) -> Router {
                 .get(download_file_request_file)
                 .layer(axum::extract::DefaultBodyLimit::max(relay_limit)),
         )
+        // M5 slice 2 (design §3–§4): outcome reports + project audit view.
+        .route("/projects/{id}/resolutions", post(report_resolution))
+        .route("/projects/{id}/audit", get(get_project_audit))
         // Last added layer runs first: rate limiting before authentication.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
@@ -1936,4 +1939,97 @@ async fn cancel_file_request(
     )
     .await?;
     Ok(StatusCode::NO_CONTENT)
+}
+
+// ---------------------------------------------------------------------------
+// M5 collaboration & sync, slice 2 (design §3–§4): outcome-report endpoint
+// and the project-scoped audit view.
+// ---------------------------------------------------------------------------
+
+#[derive(Deserialize)]
+pub struct ResolutionReportRequest {
+    record_id: Uuid,
+    /// NULL scopes record-level reports, mirroring change records.
+    field: Option<String>,
+    /// "load_from_server" | "stay_out_of_sync". Overwrites are NOT
+    /// accepted here — they go through the push marker (OQ-9) so storage
+    /// and audit stay atomic.
+    outcome: String,
+    /// Optional client cursor, copied into the audit details for context.
+    base_cursor: Option<i64>,
+}
+
+/// Report a non-storing resolution outcome (M5 design §3, OQ-10): "load
+/// from server" or "stay out of sync". Writes only a conflict.resolve
+/// audit entry — no change record is created and nothing propagates (the
+/// server version already propagated; deferred changes stay local,
+/// OQ-13). Members only; authorization before validation.
+/// Audit: `conflict.resolve`.
+async fn report_resolution(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+    Json(req): Json<ResolutionReportRequest>,
+) -> Result<StatusCode, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    if !matches!(
+        req.outcome.as_str(),
+        "load_from_server" | "stay_out_of_sync"
+    ) {
+        return Err(ApiError::bad_request(
+            "outcome must be load_from_server or stay_out_of_sync (overwrite resolutions go through the push marker)",
+        ));
+    }
+    if let Some(field) = &req.field
+        && (field.is_empty() || field.chars().count() > 200)
+    {
+        return Err(ApiError::bad_request(
+            "field must be 1-200 characters when present",
+        ));
+    }
+    if let Some(cursor) = req.base_cursor
+        && cursor < 0
+    {
+        return Err(ApiError::bad_request("base_cursor must be >= 0"));
+    }
+    let key = authed_key(&mut conn, key_id).await?;
+    let display_name = db::find_user_display_name(&mut conn, key.user_id)
+        .await?
+        .unwrap_or_default();
+    let mut details = serde_json::json!({
+        "project_id": project_id,
+        "record_id": req.record_id,
+        "field": &req.field,
+        "outcome": &req.outcome,
+        "resolver_key_id": key_id,
+        "resolver_display_name": &display_name,
+    });
+    if let Some(cursor) = req.base_cursor {
+        details["base_cursor"] = serde_json::Value::from(cursor);
+    }
+    db::record_audit_with_details(
+        &mut conn,
+        Some(key_id),
+        "conflict.resolve",
+        Some(project_id),
+        &details,
+    )
+    .await?;
+    Ok(StatusCode::NO_CONTENT)
+}
+
+/// Project-scoped audit view (M5 design §4, approved open point 1):
+/// members only. Lists the project's audit entries — lifecycle actions
+/// plus conflict detections and resolutions — newest first, same row
+/// shape as the global audit endpoint.
+async fn get_project_audit(
+    State(state): State<AppState>,
+    Extension(key_id): Extension<Uuid>,
+    Path(project_id): Path<Uuid>,
+) -> Result<Json<Vec<db::AuditRow>>, ApiError> {
+    let mut conn = state.pool.acquire().await?;
+    member_project(&mut conn, key_id, project_id).await?;
+    let rows = db::list_project_audit(&mut conn, project_id, 100).await?;
+    Ok(Json(rows))
 }

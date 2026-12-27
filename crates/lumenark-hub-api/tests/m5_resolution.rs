@@ -230,3 +230,200 @@ async fn invalid_marker_is_rejected_per_change(pool: PgPool) {
     let pulled = pull(&owner, project, 0).await;
     assert_eq!(pulled["changes"].as_array().unwrap().len(), 1);
 }
+
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn outcome_reports_are_audited_without_change_records(pool: PgPool) {
+    let (owner, guest, project) = setup(&pool).await;
+    let record = Uuid::new_v4();
+
+    // Create a real conflict first (detection audit entry).
+    let c1 = change_json(Uuid::new_v4(), record, Some("caption"), 1, None);
+    push(&owner, project, 0, &[c1]).await;
+    let c2 = change_json(Uuid::new_v4(), record, Some("caption"), 2, None);
+    let pushed = push(&guest, project, 0, &[c2]).await;
+    assert_eq!(pushed["results"][0]["status"].as_str().unwrap(), "conflict");
+
+    // Report "load from server" with a base cursor for context.
+    let body = serde_json::json!({
+        "record_id": record,
+        "field": "caption",
+        "outcome": "load_from_server",
+        "base_cursor": 0
+    });
+    let response = guest
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project}/resolutions"),
+            &body.to_string(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Report "stay out of sync" at record level (no field).
+    let body = serde_json::json!({
+        "record_id": record,
+        "outcome": "stay_out_of_sync"
+    });
+    let response = guest
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project}/resolutions"),
+            &body.to_string(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NO_CONTENT);
+
+    // Audit: one detection + two resolves with outcomes and attribution.
+    let audit = conflict_audit(&pool, project).await;
+    assert_eq!(audit.len(), 3);
+    assert_eq!(audit[0].0, "conflict.detected");
+    assert_eq!(audit[1].0, "conflict.resolve");
+    assert_eq!(audit[1].1["outcome"].as_str().unwrap(), "load_from_server");
+    assert_eq!(audit[1].1["base_cursor"].as_i64().unwrap(), 0);
+    assert_eq!(audit[1].1["resolver_display_name"].as_str().unwrap(), "Bo");
+    assert_eq!(audit[1].1["field"].as_str().unwrap(), "caption");
+    assert_eq!(audit[2].0, "conflict.resolve");
+    assert_eq!(audit[2].1["outcome"].as_str().unwrap(), "stay_out_of_sync");
+    assert!(audit[2].1["field"].is_null());
+
+    // Reports create no change records: the log still holds only the
+    // owner's original change.
+    let pulled = pull(&guest, project, 0).await;
+    assert_eq!(pulled["changes"].as_array().unwrap().len(), 1);
+}
+
+/// POST a resolution report; returns the status code.
+async fn post_report(client: &TestClient, url: &str, body: Value) -> StatusCode {
+    client.authed("POST", url, &body.to_string()).await.status()
+}
+
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn report_endpoint_validation_and_authorization(pool: PgPool) {
+    let (owner, guest, project) = setup(&pool).await;
+    let foreign = foreign_client(&owner, &pool).await;
+    let record = Uuid::new_v4();
+    let url = format!("/api/v1/projects/{project}/resolutions");
+
+    // "overwrite" is rejected here — it goes through the push marker.
+    let body = serde_json::json!({"record_id": record, "outcome": "overwrite"});
+    assert_eq!(
+        post_report(&guest, &url, body).await,
+        StatusCode::BAD_REQUEST
+    );
+    // Unknown outcome.
+    let body = serde_json::json!({"record_id": record, "outcome": "bogus"});
+    assert_eq!(
+        post_report(&guest, &url, body).await,
+        StatusCode::BAD_REQUEST
+    );
+    // Field too long.
+    let body = serde_json::json!({
+        "record_id": record,
+        "field": "x".repeat(201),
+        "outcome": "load_from_server"
+    });
+    assert_eq!(
+        post_report(&guest, &url, body).await,
+        StatusCode::BAD_REQUEST
+    );
+    // Negative base cursor.
+    let body = serde_json::json!({
+        "record_id": record,
+        "outcome": "stay_out_of_sync",
+        "base_cursor": -1
+    });
+    assert_eq!(
+        post_report(&guest, &url, body).await,
+        StatusCode::BAD_REQUEST
+    );
+    // Non-member: 404 (no existence leak).
+    let body = serde_json::json!({"record_id": record, "outcome": "load_from_server"});
+    assert_eq!(
+        post_report(&foreign, &url, body.clone()).await,
+        StatusCode::NOT_FOUND
+    );
+    // Missing project: 404.
+    let response = guest
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{}/resolutions", Uuid::new_v4()),
+            &body.to_string(),
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Nothing was audited by the rejected reports.
+    assert!(conflict_audit(&pool, project).await.is_empty());
+}
+
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn project_audit_view_lists_conflicts_for_members(pool: PgPool) {
+    let (owner, guest, project) = setup(&pool).await;
+    let foreign = foreign_client(&owner, &pool).await;
+    let record = Uuid::new_v4();
+
+    // Detection + overwrite resolution (slice-1 flow).
+    let c1 = change_json(Uuid::new_v4(), record, Some("caption"), 1, None);
+    push(&owner, project, 0, &[c1]).await;
+    let c2_id = Uuid::new_v4();
+    let c2 = change_json(c2_id, record, Some("caption"), 2, None);
+    push(&guest, project, 0, &[c2]).await;
+    let c2_marked = change_json(c2_id, record, Some("caption"), 2, Some("overwrite"));
+    push(&guest, project, 0, std::slice::from_ref(&c2_marked)).await;
+
+    // Members see the project's audit entries, newest first, with details.
+    let response = guest
+        .authed("GET", &format!("/api/v1/projects/{project}/audit"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let rows = body_json(response).await;
+    let entries = rows.as_array().unwrap();
+    let actions: Vec<&str> = entries
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert!(actions.contains(&"conflict.detected"), "{actions:?}");
+    assert!(actions.contains(&"conflict.resolve"), "{actions:?}");
+    assert!(actions.contains(&"project.create"), "{actions:?}");
+    // Newest first: the resolve entry precedes the detection.
+    let resolve_pos = actions
+        .iter()
+        .position(|a| *a == "conflict.resolve")
+        .unwrap();
+    let detect_pos = actions
+        .iter()
+        .position(|a| *a == "conflict.detected")
+        .unwrap();
+    assert!(resolve_pos < detect_pos);
+    // Details are included in the view.
+    let resolve_row = entries
+        .iter()
+        .find(|r| r["action"].as_str().unwrap() == "conflict.resolve")
+        .unwrap();
+    assert_eq!(
+        resolve_row["details"]["outcome"].as_str().unwrap(),
+        "overwrite"
+    );
+
+    // Non-members get 404.
+    let response = foreign
+        .authed("GET", &format!("/api/v1/projects/{project}/audit"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+
+    // Another project's view does not include this project's conflicts.
+    let other = create_project(&owner, "Q").await;
+    let response = owner
+        .authed("GET", &format!("/api/v1/projects/{other}/audit"), "")
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let rows = body_json(response).await;
+    let actions: Vec<&str> = rows
+        .as_array()
+        .unwrap()
+        .iter()
+        .map(|r| r["action"].as_str().unwrap())
+        .collect();
+    assert!(!actions.contains(&"conflict.detected"), "{actions:?}");
+    assert!(!actions.contains(&"conflict.resolve"), "{actions:?}");
+}
