@@ -2,7 +2,8 @@
 
 This file is the **only** place where project status is recorded.
 
-**Current status: M1, M2, M3, M3.5, M4, M5, M6 and M7 complete — the Hub roadmap is done.**
+**Current status: M1–M7 and M9 complete; M8 (release automation) is implemented on
+`main` and awaits its OpenSpec finale (spec merge + archive).**
 Milestones become binding through the
 OpenSpec workflow (propose → apply → archive). All eight OpenSpec changes (M1 core
 server & identity, M2 web gallery, M3 sharing, M3.5 bearer API key auth, M4 collaboration
@@ -31,7 +32,16 @@ for their next scheduled poll; hints carry only the project id and head seq (nev
 payloads), membership is filtered at send time, pull stays authoritative, and
 offline-first is preserved; its open points were answered with the recommended
 options (SSE transport, change hints only, one multiplexed stream per key, stream
-cap 4). Remaining work is Lumenark
+cap 4). M9 (desktop client support) is complete and archived — the contract the
+Lumenark desktop client builds against: invited people join with their own identity
+(public join endpoint, Hub-owner distinction, owner-only audit log), project member
+roles (view / comment+rate / edit) enforced at push time, per-key rate limits and a
+32 MiB push cap, targeted event hints (file_requested, file_ready, membership,
+feedback), gallery rendition cache busting with one format per photo, recovery-code
+renewal and owner rotation, and the H8 file-lifecycle decisions (received files are
+never deleted automatically; opt-in `propagate_file_deletion`; `membership_ended` as
+the only answer authorizing client file deletion; `file_cache_ttl_seconds`
+deprecated) recorded in ADR-013. Remaining work is Lumenark
 desktop-app scope, coordinated in the Lumenark repository.
 
 ## Milestones
@@ -46,11 +56,15 @@ desktop-app scope, coordinated in the Lumenark repository.
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m5-conflict-resolution/proposal.md) |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m6-packaging-docs/proposal.md) |
 | M7: Change notifications | Server-initiated SSE hint channel (`GET /api/v1/events`): collaborators pull immediately on another client's edit instead of waiting for the next scheduled poll; hints only (project id + head seq, never payloads), membership-filtered at send time, pull stays authoritative, offline-first preserved | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-change-notifications/proposal.md) |
+| M8: Release automation | Tag-triggered CI release pipeline (`.github/workflows/release.yml`) gating on the five checks, GitHub releases with package artifacts built by the repo's own script, container image published to `ghcr.io/apertune-dev/lumenark-hub`, deployment/versioning docs updated | 🚧 Implemented on `main` (PRs #55, #56) — OpenSpec finale (platform spec merge + archive) pending |
+| M9: Desktop client support | The contract the Lumenark desktop client builds against: invitation join with own identity + Hub-owner distinction, member roles (view / comment+rate / edit) checked at push time, per-key rate limits + 32 MiB push cap, targeted event hints (file_requested / file_ready / membership / feedback), rendition cache busting + one format per photo, recovery-code renewal + owner rotation, H8 file lifecycle (no automatic deletion, opt-in `propagate_file_deletion`, `membership_ended`, TTL deprecated — ADR-013) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-desktop-client-support/proposal.md) |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
 M4–M5 deliver collaboration and sync (COLLAB, SYNC); M6 delivers platform and packaging
 requirements (platform spec, SEC, REL, COMP); M7 delivers near-real-time change
-propagation (sync spec, server change notifications).
+propagation (sync spec, server change notifications); M8 delivers automated release
+publishing (platform spec); M9 delivers the desktop-client contract (identity,
+collaboration, platform, sync, and web-gallery specs).
 
 ## Open decisions
 
@@ -90,11 +104,13 @@ the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
-- M1–M7 are complete on `main`; the Hub roadmap is done. Explicitly deferred
-  (archived M6 and M7 changes, "Deferred" sections): registry publishing / CI release
-  pipelines for images and packages, built-in TLS termination (decided against,
-  OQ-14), Hub-to-hub federation, mobile apps, telemetry, WebSocket transport and
-  additional notification event types (file-request-ready, membership, share-guest).
+- M1–M7 and M9 are complete on `main`; M8 (release automation) is merged and awaits
+  its OpenSpec finale. Explicitly deferred (archived M6 and M7 changes, "Deferred"
+  sections): built-in TLS termination (decided against, OQ-14), Hub-to-hub
+  federation, mobile apps, telemetry, WebSocket transport. (Registry publishing /
+  CI release pipelines and the additional notification event types — file-request,
+  membership, share-guest feedback — were deferred in M6/M7 and have since been
+  delivered by M8 and M9 respectively.)
 - The Lumenark desktop app does not yet expose the Share dialog, Hub connection settings,
   conflict resolution dialog, or the "adopt guest rating/label" action (ADR-007) — those
   are Lumenark-side changes that must be coordinated with the Lumenark repository and its
