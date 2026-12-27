@@ -16,7 +16,10 @@ what was tried before.
 | [006](006-offline-first-sync-user-confirmed-conflicts.md) | Offline-first sync; conflicts are resolved only by user confirmation (overwrite server / stay out of sync / load from server), one or all | Accepted |
 | [007](007-guest-contributions-are-per-author-annotations.md) | Guest comments merge into the owner's thread via the standard merge model; guest ratings/labels are per-author annotations and never overwrite the owner's own values without explicit adoption | Accepted |
 | [008](008-shares-are-live-views.md) | A share is a live view of its source folder, project, or collection; membership changes propagate | Accepted |
+| [009](009-gallery-server-rendered-rust-templates.md) | Gallery is server-rendered HTML from Rust templates; no TypeScript SPA or node toolchain | Proposed |
+| [010](010-rendition-storage-local-filesystem.md) | Renditions are uploaded pre-rendered by the Lumenark app and stored on the local filesystem behind a trait; S3-compatible storage later | Proposed |
 
-Open decisions that still need an ADR are listed in
-[../roadmap.md](../roadmap.md#open-decisions) (frontend framework, rendition storage,
-original-file sync, share passwords, expiration policy).
+ADR-009 and ADR-010 are **Proposed** with the M2 web-gallery change and become binding
+when that change is approved. Open decisions that still need an ADR are listed in
+[../roadmap.md](../roadmap.md#open-decisions) (original-file sync, share passwords,
+expiration policy, guest downloads/watermarking, notifications).

@@ -1,0 +1,56 @@
+# Tasks: M2 — Web gallery
+
+Ordered checklist. Rules from AGENTS.md apply: no task is checked off before its
+verification passes; every new dependency needs a license-review entry in
+`docs/dependencies.md` first; migrations are append-only; all five checks
+(`fmt`, `clippy -D warnings`, `cargo test` with `DATABASE_URL`, `check_docs.py`,
+python unittests) must be green before each PR.
+
+## Decisions and licenses
+
+- [ ] Owner approves this change; draft ADRs 009 (server-rendered templates) and 010
+  (filesystem rendition storage) flip to Accepted; OQ-2/OQ-3/OQ-6 notes in
+  `docs/requirements.md` §7 and `docs/roadmap.md` are updated to Decided
+- [ ] License review for the chosen template engine (maud or askama) recorded in
+  `docs/dependencies.md` against its published `.crate` manifest
+- [ ] If Hub-side dimension validation is implemented: license review for the `image`
+  crate recorded the same way (otherwise mark this task done as "not used")
+
+## Data model and storage
+
+- [ ] Append-only migration `20261227000103_web_gallery.sql` (design §2 tables) +
+  sqlx queries + integration tests against real PostgreSQL
+- [ ] `RenditionStore` trait + filesystem implementation (`HUB_DATA_DIR`) + unit tests
+
+## Signed owner API
+
+- [ ] Collections and photos endpoints (create collection, add photo metadata)
+- [ ] Rendition upload endpoint with magic-byte and size validation, SHA-256, storage
+- [ ] Share endpoints: create (token shown once, hashed at rest), list, revoke;
+  audit-log entries for create/revoke
+
+## Public gallery
+
+- [ ] Share-resolution middleware: 404 unknown/revoked, 410 expired, token hashing
+- [ ] Grid view with pagination + lazy loading (≥1,000 photos usable)
+- [ ] Detail view: rendition, filtered metadata (GPS off by default), comment thread
+  oldest first
+- [ ] Rendition serving with immutable cache headers + ETag/304
+- [ ] Accessibility pass: keyboard-only walkthrough, alt text, contrast checklist
+
+## Guest contributions
+
+- [ ] Comment endpoint with display-name validation and tier enforcement (`comment+`)
+- [ ] Rating and color-tag endpoints with tier enforcement (`comment+rate`), upsert
+  per author
+- [ ] Direct-API enforcement tests: `read` share gets 403 on every contribution route
+- [ ] Stricter rate limiting on public contribution routes
+
+## Verification and docs
+
+- [ ] End-to-end HTTP tests with real signatures: upload → share → guest views →
+  guest comments → expired (410) → revoked (404)
+- [ ] `docs/api.md` extended with the gallery/share/contribution endpoints;
+  `docs/roadmap.md` M2 row updated
+- [ ] All five checks green; change archived to
+  `openspec/changes/archive/<date>-m2-web-gallery/` and roadmap M2 row set to Done

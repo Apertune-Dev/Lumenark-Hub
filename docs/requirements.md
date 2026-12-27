@@ -246,9 +246,9 @@ These are normative in the OpenSpec specs (primarily `platform`, `identity`,
 | ID | Question | Notes |
 |---|---|---|
 | OQ-1 | Should collaboration support syncing original files between collaborators? | Default off; requires explicit owner opt-in per project. Affects storage and bandwidth design. |
-| OQ-2 | Which web frontend framework for the gallery? | Options: server-rendered Rust templates vs. a TypeScript SPA. Requires an ADR. |
-| OQ-3 | Where are web-sized renditions stored? | Local filesystem vs. S3-compatible object storage. Requires an ADR. |
+| OQ-2 | Which web frontend framework for the gallery? | Options: server-rendered Rust templates vs. a TypeScript SPA. Proposed default: server-rendered Rust templates (draft [ADR-009](decisions/009-gallery-server-rendered-rust-templates.md), in the M2 change). |
+| OQ-3 | Where are web-sized renditions stored? | Local filesystem vs. S3-compatible object storage. Proposed default: local filesystem behind a storage trait (draft [ADR-010](decisions/010-rendition-storage-local-filesystem.md), in the M2 change). |
 | OQ-4 | Should shares support optional password protection in addition to the link token? | Would add a second factor for sensitive client proofs. |
 | OQ-5 | May a share have no expiration ("never expires"), or is an expiration date mandatory? | This document assumes owner-set expiration; a "never" option needs an explicit decision. |
-| OQ-6 | May guests download web-sized images, and should shares support watermarking? | Affects the gallery UI and rendition pipeline (M2/M3). |
+| OQ-6 | May guests download web-sized images, and should shares support watermarking? | Affects the gallery UI and rendition pipeline (M2/M3). Proposed default for M2: view-only gallery, no downloads or watermarking (M2 change proposal). |
 | OQ-7 | Should the owner be notified of new guest activity (comments, ratings)? | Notification channel undefined; deferrable past M3. |
