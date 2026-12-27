@@ -111,3 +111,48 @@ create response. `tier` is `read`, `comment`, or `comment+rate`;
 (expiration is mandatory until OQ-5 is decided). Owner actions
 (`collection.create`, `photo.create`, `rendition.upload`, `share.create`,
 `share.revoke`) are written to the audit log.
+
+## Public gallery (`/s/{token}`)
+
+No signatures — the link token is the only credential. All gallery routes
+run behind share resolution: unknown or revoked tokens get `404 not_found`
+(no existence leak), expired shares get `410 share_expired`.
+
+| Method & path | Purpose |
+|---|---|
+| `GET /s/{token}` | Grid view (HTML): photos with renditions, paginated (`?page=`, `HUB_GALLERY_PAGE_SIZE` default 100), lazy-loaded images |
+| `GET /s/{token}/photos/{photo_id}` | Detail view (HTML): rendition, visible metadata, comment thread oldest first |
+| `GET /s/{token}/renditions/{photo_id}.{format}` | Rendition bytes (`image/jpeg` / `image/webp`) with `Cache-Control: public, max-age=31536000, immutable` and `ETag` (SHA-256); `If-None-Match` returns `304` |
+
+Photos outside the share's collection return `404` through any gallery
+route. Metadata rendering applies the share's `metadata_visibility.fields`
+allow-list; GPS/location keys are stripped unless the share has
+`allow_location: true` (web-gallery spec, metadata visibility). Pages are
+server-rendered HTML (maud templates, ADR-009) with escaped interpolation,
+alt text on every image, keyboard-operable native links, and WCAG AA
+contrast.
+
+## Guest contributions (`/s/{token}/photos/{photo_id}/...`)
+
+No signatures — the link token plus the share's permission tier are the
+credentials. Tier enforcement is **server-side on every request** (the UI
+only renders the forms a tier allows): `read` shares get `403 forbidden` on
+all contribution routes, `comment` shares allow comments only, and
+`comment+rate` shares allow comments, ratings, and color tags.
+
+| Method & path | Tier required | Body |
+|---|---|---|
+| `POST /s/{token}/photos/{photo_id}/comments` | `comment` or `comment+rate` | `{"author_name", "body"}` → 201 `{"id"}` |
+| `POST /s/{token}/photos/{photo_id}/ratings` | `comment+rate` | `{"author_name", "value"}` (1-5) → `{"value", "revision"}` |
+| `POST /s/{token}/photos/{photo_id}/color-tags` | `comment+rate` | `{"author_name", "color"}` (fixed palette: red, orange, yellow, green, blue, purple) → `{"color", "revision"}` |
+
+Bodies may be JSON (API clients) or form-encoded (the server-rendered
+browser forms on the detail page — no JavaScript required). Validation:
+`author_name` 1-80 chars (the display-name prompt), comment `body` 1-2000
+chars, rating `value` 1-5, color from the fixed palette. Ratings and color
+tags upsert per (share, photo, author_name) with an incrementing revision —
+guest values are per-author annotations and never overwrite the owner's own
+(ADR-007). Contributions are rate-limited per IP + token (default 30/min,
+`429 rate_limited` when exceeded) and audit-logged (`comment.add`,
+`rating.set`, `color_tag.set`, guest actor = null). Unknown photos or
+photos outside the share's collection return `404`.

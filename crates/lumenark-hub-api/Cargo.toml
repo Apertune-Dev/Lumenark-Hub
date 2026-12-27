@@ -23,6 +23,7 @@ serde_json.workspace = true
 uuid.workspace = true
 chrono.workspace = true
 rand.workspace = true
+maud.workspace = true
 
 [dev-dependencies]
 tower.workspace = true

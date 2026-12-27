@@ -179,7 +179,7 @@ pub struct ShareCreatedResponse {
     url: String,
 }
 
-fn not_found(what: &str) -> ApiError {
+pub(crate) fn not_found(what: &str) -> ApiError {
     ApiError::new(
         StatusCode::NOT_FOUND,
         "not_found",

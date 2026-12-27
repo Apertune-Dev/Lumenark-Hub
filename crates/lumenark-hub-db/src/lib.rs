@@ -365,7 +365,7 @@ pub struct RenditionRow {
 }
 
 /// A row of `shares`.
-#[derive(Debug, FromRow)]
+#[derive(Debug, Clone, FromRow)]
 pub struct ShareRow {
     pub id: Uuid,
     pub collection_id: Uuid,
@@ -607,5 +607,182 @@ pub async fn list_shares_for_owner(
     )
     .bind(owner_user_id)
     .fetch_all(conn)
+    .await
+}
+
+/// A photo row joined with its preferred rendition for gallery display
+/// (M2 design §5): WebP preferred over JPEG.
+#[derive(Debug, FromRow)]
+pub struct GalleryPhotoRow {
+    pub id: Uuid,
+    pub title: String,
+    pub caption: String,
+    pub capture_time: Option<DateTime<Utc>>,
+    pub metadata: serde_json::Value,
+    pub format: String,
+    pub storage_key: String,
+    pub sha256: String,
+    pub width: i32,
+    pub height: i32,
+}
+
+/// Count photos of a collection that have at least one rendition.
+pub async fn count_gallery_photos(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+) -> Result<i64, sqlx::Error> {
+    sqlx::query_scalar::<_, i64>(
+        "SELECT count(*) FROM photos p
+         WHERE p.collection_id = $1
+           AND EXISTS (SELECT 1 FROM renditions r WHERE r.photo_id = p.id)",
+    )
+    .bind(collection_id)
+    .fetch_one(conn)
+    .await
+}
+
+/// List one gallery page of a collection: photos with their preferred
+/// rendition (WebP first), oldest first (M2 design §5).
+pub async fn list_gallery_page(
+    conn: &mut PgConnection,
+    collection_id: Uuid,
+    limit: i64,
+    offset: i64,
+) -> Result<Vec<GalleryPhotoRow>, sqlx::Error> {
+    sqlx::query_as::<_, GalleryPhotoRow>(
+        "SELECT p.id, p.title, p.caption, p.capture_time, p.metadata,
+                r.format, r.storage_key, r.sha256, r.width, r.height
+         FROM photos p
+         JOIN LATERAL (
+             SELECT format, storage_key, sha256, width, height
+             FROM renditions
+             WHERE photo_id = p.id
+             ORDER BY CASE format WHEN 'webp' THEN 0 ELSE 1 END
+             LIMIT 1
+         ) r ON true
+         WHERE p.collection_id = $1
+         ORDER BY p.created_at, p.id
+         LIMIT $2 OFFSET $3",
+    )
+    .bind(collection_id)
+    .bind(limit)
+    .bind(offset)
+    .fetch_all(conn)
+    .await
+}
+
+/// A row of `comments` (M2 design §2).
+#[derive(Debug, FromRow)]
+pub struct CommentRow {
+    pub id: Uuid,
+    pub share_id: Uuid,
+    pub photo_id: Uuid,
+    pub author_name: String,
+    pub body: String,
+    pub created_at: DateTime<Utc>,
+    pub revision: i32,
+    pub tombstone: bool,
+}
+
+/// List the visible comment thread of a photo within a share, oldest first.
+pub async fn list_comments(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+) -> Result<Vec<CommentRow>, sqlx::Error> {
+    sqlx::query_as::<_, CommentRow>(
+        "SELECT id, share_id, photo_id, author_name, body, created_at, revision, tombstone
+         FROM comments
+         WHERE share_id = $1 AND photo_id = $2 AND NOT tombstone
+         ORDER BY created_at, id",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .fetch_all(conn)
+    .await
+}
+
+/// Insert a guest comment; returns its id (M2 design §6).
+pub async fn add_comment(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    body: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO comments (share_id, photo_id, author_name, body)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(body)
+    .fetch_one(conn)
+    .await
+}
+
+/// A guest rating after insert/update.
+#[derive(Debug, FromRow)]
+pub struct RatingRow {
+    pub value: i32,
+    pub revision: i32,
+}
+
+/// Insert or update a guest rating (per share+photo+author); the revision
+/// increments on every update (M2 design §6, ADR-007 per-author annotations).
+pub async fn upsert_rating(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    value: i32,
+) -> Result<RatingRow, sqlx::Error> {
+    sqlx::query_as::<_, RatingRow>(
+        "INSERT INTO ratings (share_id, photo_id, author_name, value)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (share_id, photo_id, author_name) DO UPDATE SET
+             value = EXCLUDED.value,
+             revision = ratings.revision + 1,
+             updated_at = now()
+         RETURNING value, revision",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(value)
+    .fetch_one(conn)
+    .await
+}
+
+/// A guest color tag after insert/update.
+#[derive(Debug, FromRow)]
+pub struct ColorTagRow {
+    pub color: String,
+    pub revision: i32,
+}
+
+/// Insert or update a guest color tag (per share+photo+author).
+pub async fn upsert_color_tag(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    color: &str,
+) -> Result<ColorTagRow, sqlx::Error> {
+    sqlx::query_as::<_, ColorTagRow>(
+        "INSERT INTO color_tags (share_id, photo_id, author_name, color)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (share_id, photo_id, author_name) DO UPDATE SET
+             color = EXCLUDED.color,
+             revision = color_tags.revision + 1,
+             updated_at = now()
+         RETURNING color, revision",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(color)
+    .fetch_one(conn)
     .await
 }

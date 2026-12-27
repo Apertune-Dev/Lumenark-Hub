@@ -179,3 +179,32 @@ design of record.
   and foreign resources both return 404 (no existence leak).
   `GET /api/v1/shares` never serializes token hashes or URLs. Test helpers
   moved to `tests/common/mod.rs` (shared across test files).
+- **Slice 3 (public gallery).** Template engine: **maud 0.28** (license
+  review in `docs/dependencies.md`; askama evaluated as compatible but not
+  chosen). maud 0.28 renamed `Markup` to `Html` (the old alias is
+  deprecated) — templates use `maud::Html` and `.into_string()` for axum
+  responses. The share middleware extracts the token from the request path
+  before any await (a `&Request` held across an await is not `Send` because
+  axum's `Body` is not `Sync`) and tolerates both the original and the
+  nest-stripped URI. Gallery route patterns carry two path parameters
+  (`{token}` + one more), so handlers extract `Path<(String, T)>` and
+  ignore the token (already resolved). Grid pages use a `JOIN LATERAL`
+  query picking the preferred rendition (WebP first); pagination is
+  `LIMIT/OFFSET` over `created_at, id`. Rendition ETags are the stored
+  SHA-256 in quotes; `If-None-Match` is matched per comma-separated tag.
+  `ShareRow` gained `Clone` for request extensions. Accessibility: native
+  links only, alt text from title/caption, focus-visible outlines, colors
+  verified ≥ WCAG AA (body 16:1, links 7:1, muted 6:1 on white).
+- **Slice 4 (guest contributions).** Contribution payloads accept both JSON
+  (API clients) and form-encoded bodies (the server-rendered browser forms)
+  via a small custom `ContributionPayload<T>` extractor that delegates to
+  axum's `Json`/`Form` by Content-Type — no new dependency (axum's `form`
+  feature is already enabled by default). Detail pages render tier-gated
+  forms that ask for the display name; the server re-validates everything
+  (author 1-80 chars, body 1-2000, value 1-5, fixed color palette in
+  `core::COLOR_TAG_PALETTE`) and enforces the tier on every request
+  (`403 forbidden`). Ratings/color tags upsert per (share, photo, author)
+  with `revision + 1` on update (ADR-007 per-author annotations). The
+  contribution limiter is keyed by `IP:token` (default 30/min). Audit
+  actions: `comment.add` (target = comment id), `rating.set` /
+  `color_tag.set` (target = photo id), guest actor = null.

@@ -189,3 +189,105 @@ mod sniff_tests {
         assert_eq!(sniff_image_format(b""), None);
     }
 }
+
+/// Filter a photo's metadata JSON for gallery display (M2 design §5): only
+/// keys listed in the share's `metadata_visibility.fields` array are kept,
+/// and GPS/location keys are dropped unless the share allows location.
+/// Pure logic; gallery handlers call it before rendering.
+pub fn filter_metadata(
+    metadata: &serde_json::Value,
+    visibility: &serde_json::Value,
+    allow_location: bool,
+) -> serde_json::Value {
+    let fields: Vec<&str> = visibility
+        .get("fields")
+        .and_then(|f| f.as_array())
+        .map(|arr| arr.iter().filter_map(|v| v.as_str()).collect())
+        .unwrap_or_default();
+    let Some(obj) = metadata.as_object() else {
+        return serde_json::Value::Object(serde_json::Map::new());
+    };
+    let mut out = serde_json::Map::new();
+    for (key, value) in obj {
+        if !fields.contains(&key.as_str()) {
+            continue;
+        }
+        if !allow_location && is_location_key(key) {
+            continue;
+        }
+        out.insert(key.clone(), value.clone());
+    }
+    serde_json::Value::Object(out)
+}
+
+/// Whether a metadata key looks like GPS/location data.
+fn is_location_key(key: &str) -> bool {
+    let lower = key.to_lowercase();
+    lower.contains("gps")
+        || lower.contains("latitude")
+        || lower.contains("longitude")
+        || lower.contains("location")
+}
+
+#[cfg(test)]
+mod filter_tests {
+    use super::filter_metadata;
+    use serde_json::json;
+
+    #[test]
+    fn only_listed_fields_are_kept() {
+        let metadata = json!({"iso": 100, "copyright": "me", "secret": "x"});
+        let visibility = json!({"fields": ["iso", "copyright"]});
+        let filtered = filter_metadata(&metadata, &visibility, false);
+        assert_eq!(filtered, json!({"iso": 100, "copyright": "me"}));
+    }
+
+    #[test]
+    fn location_keys_are_dropped_unless_allowed() {
+        let metadata = json!({"gps_latitude": 52.5, "iso": 100});
+        let visibility = json!({"fields": ["gps_latitude", "iso"]});
+        // Default: GPS stripped even when listed.
+        assert_eq!(
+            filter_metadata(&metadata, &visibility, false),
+            json!({"iso": 100})
+        );
+        // Owner explicitly allowed location.
+        assert_eq!(
+            filter_metadata(&metadata, &visibility, true),
+            json!({"gps_latitude": 52.5, "iso": 100})
+        );
+    }
+
+    #[test]
+    fn empty_visibility_and_non_objects_yield_empty() {
+        let metadata = json!({"iso": 100});
+        assert_eq!(filter_metadata(&metadata, &json!({}), false), json!({}));
+        assert_eq!(
+            filter_metadata(&json!("not-an-object"), &json!({"fields": ["iso"]}), false),
+            json!({})
+        );
+    }
+}
+
+/// Fixed color-tag palette for guest contributions (M2 design §6).
+pub const COLOR_TAG_PALETTE: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+/// Whether a color tag is in the fixed palette.
+pub fn is_valid_color_tag(color: &str) -> bool {
+    COLOR_TAG_PALETTE.contains(&color)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{COLOR_TAG_PALETTE, is_valid_color_tag};
+
+    #[test]
+    fn palette_membership() {
+        assert!(is_valid_color_tag("red"));
+        assert!(is_valid_color_tag("purple"));
+        assert!(!is_valid_color_tag("mauve"));
+        assert!(!is_valid_color_tag(""));
+        assert!(!is_valid_color_tag("RED"), "palette is lowercase-only");
+        assert_eq!(COLOR_TAG_PALETTE.len(), 6);
+    }
+}

@@ -30,9 +30,11 @@ reviews anything with source, share-alike, patent, font, or data obligations. Th
 | chrono | 0.4.46 | MIT OR Apache-2.0 | Dual-licensed. Timestamp mapping for sqlx rows. |
 | rand | 0.10.5 | MIT OR Apache-2.0 | Dual-licensed. Secure random bytes for pairing/recovery codes (`rand::fill`). |
 | tower | 0.5.3 | MIT | Dev-dependency only: HTTP tests via `tower::ServiceExt::oneshot` (api crate). |
+| maud | 0.28.0 | MIT OR Apache-2.0 | Compile-time HTML templates for the gallery (ADR-009, M2 slice 3); license verified 2026-12-27 against the published `.crate` manifest. Brings `maud_macros` 0.28.0 (MIT OR Apache-2.0, manifest-verified) and `itoa` (already present transitively via serde_json); optional web-framework integrations not enabled. |
 
 ## Evaluated, not approved
 
 | Crate | Version | License | Reason |
 |---|---|---|---|
 | tower-governor | 0.8.0, 0.7.0 | MIT (LICENSE file, © 2024 Ben Wishovich — verified via docs.rs source) | Every version's `.crate` artifact currently returns 404 `NoSuchKey` from static.crates.io (upstream storage issue), so it cannot be built. Rate limiting uses `governor` directly instead. Re-verify before any future use. |
+| askama | 0.16.1 | MIT OR Apache-2.0 (manifest-verified 2026-12-27) | License-compatible, but maud was chosen for the M2 gallery (compile-time HTML in Rust, no template files, escaping by default). Re-evaluate if gallery needs outgrow maud. |
