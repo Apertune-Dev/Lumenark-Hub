@@ -21,8 +21,12 @@ pattern as share tokens); plaintext keys are never logged or persisted. The
 unknown, or revoked keys are rejected with `401`.
 
 **TLS:** a bearer key is replayable by anyone who intercepts it, so
-non-localhost connections must be TLS-secured (platform spec; reverse-proxy
-guides arrive with M6). Localhost development may use plain HTTP.
+non-localhost connections must be TLS-secured. Since M6 (OQ-14) the Hub
+enforces this: plain-HTTP requests from non-loopback peers are refused with
+`426 tls_required`; terminate TLS at a same-host reverse proxy (its upstream
+connections arrive from loopback and pass). `HUB_REQUIRE_TLS=0` disables the
+check for exotic topologies — with the security caveat that traffic then
+crosses the network unencrypted. Localhost development may use plain HTTP.
 
 ## Endpoints
 
@@ -36,6 +40,7 @@ guides arrive with M6). Localhost development may use plain HTTP.
 | `POST /recover` | none (redeems recovery code) | Revoke all keys, register a new owner key |
 | `GET /audit` | bearer | List the 100 most recent audit entries |
 | `GET /health` | none | Liveness probe (`ok`) |
+| `GET /version` | none | Version report: `{"api_version": "1", "hub_version": "..."}` — see [versioning.md](versioning.md) |
 
 Request bodies: `enroll`/`pair`/`recover` take `{"api_key": "<64 hex
 chars>", "label": "..."}` (the client-generated key); `pair`/`recover` also

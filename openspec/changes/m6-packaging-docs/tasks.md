@@ -28,14 +28,14 @@ recorded in each PR.
 
 ## Slice 3 — NOTICE generator + policy/ops docs
 
-- [ ] `scripts/generate_notice.py` (+ `--check` mode) producing `NOTICE` from
+- [x] `scripts/generate_notice.py` (+ `--check` mode) producing `NOTICE` from
   `docs/dependencies.md` + `Cargo.lock` (design §4); commit the generated `NOTICE`
-- [ ] Wire `--check` into `scripts/check_docs.py` (or CI) so NOTICE drift fails;
+- [x] Wire `--check` into `scripts/check_docs.py` (or CI) so NOTICE drift fails;
   generator unit tests join `scripts/test_*.py`
-- [ ] `docs/versioning.md`: API versioning policy (design §3)
-- [ ] `docs/backup-restore.md`: pg_dump/restore procedures + verify-a-restore
+- [x] `docs/versioning.md`: API versioning policy (design §3)
+- [x] `docs/backup-restore.md`: pg_dump/restore procedures + verify-a-restore
   checklist, container and bare-metal variants (design §7, REL-02)
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 4 — Container deliverable (OQ-15)
 

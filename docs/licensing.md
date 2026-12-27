@@ -16,8 +16,9 @@ dependency, bundle an asset, change the packaging, or release.
   needs none.
 - **Regenerate `NOTICE`** after changing dependencies, features, release targets, bundled
   assets, or inputs of the generator. Review the result and include it in the change. Never
-  edit it by hand. (The generator and its checks are introduced with the first
-  implementation change; until then this rule applies prospectively.)
+  edit it by hand: run `python3 scripts/generate_notice.py` (inputs: `docs/dependencies.md`,
+  `Cargo.toml`, `Cargo.lock`); `python3 scripts/generate_notice.py --check` and
+  `scripts/check_docs.py` fail on drift.
 - **Never leave out a component silently.** Missing or unclear license information needs a
   reviewed clarification.
 - **A person reviews** code that is embedded while building, native libraries, and licenses
@@ -42,6 +43,6 @@ CLA is not required; the pull request itself is the grant.
 ## Before a release
 
 1. Dependency license review recorded in `docs/dependencies.md`.
-2. `NOTICE` regenerated, reviewed, and packaged with every distribution (container image,
-   bare-metal archive).
+2. `NOTICE` regenerated (`python3 scripts/generate_notice.py`), reviewed, and packaged
+   with every distribution (container image, packages).
 3. License and attribution texts included in the podman image and installers.

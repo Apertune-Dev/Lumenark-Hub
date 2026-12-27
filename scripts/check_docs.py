@@ -175,6 +175,19 @@ def check_dependency_direction(root):
     return errors
 
 
+def check_notice(root):
+    """NOTICE must be generated and current (licensing.md: never edit by hand).
+
+    Skipped when the root has no Cargo.lock (not a Rust workspace checkout,
+    e.g. a temp test root).
+    """
+    if not os.path.exists(os.path.join(root, "Cargo.lock")):
+        return []
+    import generate_notice
+
+    return generate_notice.check(root)
+
+
 def run_checks(root):
     errors = []
     errors += check_links(root)
@@ -182,6 +195,7 @@ def run_checks(root):
     errors += check_adr_index(root)
     errors += check_spec_format(root)
     errors += check_dependency_direction(root)
+    errors += check_notice(root)
     return errors
 
 
@@ -193,8 +207,8 @@ def main():
             print(" -", e)
         return 1
     print(
-        "Docs check passed: links, spec domains, ADR index, and spec format "
-        "are consistent."
+        "Docs check passed: links, spec domains, ADR index, spec format, "
+        "dependency direction, and NOTICE are consistent."
     )
     return 0
 

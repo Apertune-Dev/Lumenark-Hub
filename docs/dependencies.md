@@ -9,7 +9,9 @@ truth at build time.
 Standing rules (from licensing.md): review commercial use and redistribution
 separately; keep all upstream notices; never add a dependency silently; a person
 reviews anything with source, share-alike, patent, font, or data obligations. The
-`NOTICE` generator arrives with M6 packaging — until then this file is the record.
+`NOTICE` generator (`scripts/generate_notice.py`, M6 slice 3) reads this file's
+Approved table plus `Cargo.toml`/`Cargo.lock` — keep the recorded versions in sync
+with the lockfile or the docs check fails.
 
 ## Approved
 
