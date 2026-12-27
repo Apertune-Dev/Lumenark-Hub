@@ -201,3 +201,79 @@ owner can unhide (moderation, M3 slice 4). Guest lifecycle actions are
 audit-logged (`comment.edit`, `comment.delete`, `rating.delete`,
 `color_tag.delete`, guest actor = null). The detail page renders edit/delete
 forms only on the session author's own comments.
+
+## M4 collaboration & sync (projects, change log, file requests)
+
+All endpoints below are authenticated with the bearer API key. **Authorization
+convention:** project-scoped endpoints check membership per request —
+non-members, removed collaborators, and missing projects are
+indistinguishable (`404 not_found`, no existence leak), and authorization runs
+before body validation. Membership is **per device key**; the project owner's
+user is implicitly a member via ownership. Owner-only endpoints additionally
+verify ownership. All mutations are audit-logged.
+
+### Projects & invitations
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| `POST /api/v1/projects` | any active key | Create a project `{"name","original_sync_enabled","file_cache_ttl_seconds"}` → 201. `original_sync_enabled` defaults to `false` (OQ-1: opt-in per project); `file_cache_ttl_seconds` defaults to `86400` (OQ-8: per-project cache TTL, validated 60–2592000) |
+| `GET /api/v1/projects` | any active key | List my projects (owned + collaborated via any of my keys; deleted excluded) |
+| `GET /api/v1/projects/{id}` | member | Project settings + collaborator list (key id, label, display name, added_at) |
+| `PATCH /api/v1/projects/{id}` | owner | Update name/settings (unset fields keep values; at least one required) |
+| `DELETE /api/v1/projects/{id}` | owner | Soft-delete: writes a project-level **tombstone change record**, revokes all memberships, in one transaction → 204. No client files are touched |
+| `POST /api/v1/projects/{id}/invite-codes` | owner | Create a single-use, 15-minute invite code → `{"code","expires_in_seconds"}`; shown once, SHA-256 hashed at rest, attempt-limited (5) |
+| `POST /api/v1/projects/invitations/redeem` | any active key | `{"code"}` → `{"project_id"}`; the key becomes a collaborator. Invalid/expired/used/limit codes → `403 invalid_code`; owners and existing members cannot redeem (code not consumed) |
+| `GET /api/v1/projects/{id}/collaborators` | member | List collaborators |
+| `DELETE /api/v1/projects/{id}/collaborators/{key_id}` | owner | Remove a collaborator, effective immediately → 204; the owner's own keys cannot be removed; already-synced changes remain attributed |
+| `PATCH /api/v1/identity/display-name` | any active key | `{"display_name"}` (≤ 100 chars, empty clears) — snapshotted onto change records at write time for attribution (COLLAB-03) |
+
+### Change log & sync
+
+Changes are append-only records with a client-generated globally unique `id`
+(idempotent push dedup), a Hub-assigned `seq` (sync cursor + delivery order),
+stable `record_id`, `record_type` (`photo\|comment\|rating\|color_tag\|keyword\|metadata_field\|edit_graph\|project`),
+optional `field` (null = record-level), `revision`, author `client_timestamp`
+(device UTC clock, stored unmodified), `schema_version`, opaque `payload`
+JSON, and a `tombstone` flag. Every record carries `author_key_id` and an
+`author_display_name` **snapshot** taken at write time.
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| `POST /api/v1/projects/{id}/changes` | member | Push a batch `{"base_cursor","changes":[...]}` (1–500) → `{"results":[...],"cursor"}`. Per-change results in request order: `accepted` (with `seq`), `duplicate` (retry of an existing change id), `conflict` (server changed the same record+field since `base_cursor` — **not stored**; resolution flows arrive with M5), `invalid` (validation message) |
+| `GET /api/v1/projects/{id}/changes?since=<cursor>&limit=<n>` | member | Pull changes with `seq > since` in delivery order (limit default 500, max 1000) → `{"changes":[...],"cursor","pending_file_requests":[...]}`. Advance the cursor only after applying; interrupted syncs resume from the last consistent cursor |
+| `GET /api/v1/projects/{id}/snapshot` | member | Baseline sync: the complete change log + current cursor for a first sync; the client folds it into full project state |
+
+**Conflict detection (M4 = detection only).** Push processing is two-phase:
+phase 1 validates, dedups, and conflict-checks every change against the
+pre-push state (so changes within one batch never conflict with each other);
+phase 2 inserts accepted changes in one transaction. A conflict is a server
+change to the same `(record_id, field)` with `seq > base_cursor` (null fields
+compare equal to null). Concurrent changes to different fields or records
+merge without user involvement. Conflicting changes stay local to the client
+until M5's resolution dialog (overwrite server / stay out of sync / load from
+server).
+
+### File requests (store-and-forward, ADR-011)
+
+Flow: requester creates a pending request → pull responses surface it to
+syncing members → any member holding the file uploads it → the requester
+downloads it → the Hub deletes the relay copy. Requests **queue until a
+holder comes online** (OQ-8c); authorization is **collaborators-only**
+(OQ-8a); download is **requester-key-only**.
+
+| Method & path | Access | Purpose |
+|---|---|---|
+| `POST /api/v1/projects/{id}/file-requests` | member | `{"record_id","file_kind"}` (`original` default, or `rendition`) → 201 pending request |
+| `GET /api/v1/file-requests/{id}` | requester or owner | Status: `pending\|ready\|delivered\|cancelled` with timestamps |
+| `PUT /api/v1/file-requests/{id}/file` | member (holder) | Upload file bytes (raw body, `application/octet-stream`); stores the relay copy under `relay/` and marks ready → updated request. Empty → 400; over `HUB_MAX_FILE_RELAY_BYTES` (default 512 MiB) → `413 too_large`; not pending → `409 not_pending` |
+| `GET /api/v1/file-requests/{id}/file` | requester key only | Download bytes when ready; `409 not_ready` while pending; `404` once delivered/cancelled. Marks delivered and **deletes the relay copy** after reading |
+| `DELETE /api/v1/file-requests/{id}` | requester or owner | Cancel (pending or ready) and purge the relay copy → 204 |
+
+Relay copies live under `<data>/relay/` on the same storage root as
+renditions. Housekeeping (startup + periodic, server binary) cancels stale
+pending or never-downloaded ready requests older than
+`HUB_FILE_REQUEST_TTL_SECONDS` (default 7 days) and purges their relay copies,
+bounding Hub disk usage. Client-side cache-TTL enforcement (OQ-8b) is
+Lumenark-app scope; project entries stay re-fetchable after TTL expiry
+(OQ-8d) — a new request for the same `record_id` is always accepted from a
+member.
