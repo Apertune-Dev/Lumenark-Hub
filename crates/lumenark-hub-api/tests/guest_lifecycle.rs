@@ -13,11 +13,11 @@ use uuid::Uuid;
 /// Set up an owner with one collection, one photo with a rendition, and a
 /// share of the given tier; returns (client, pool, token, photo id).
 async fn setup(pool: PgPool, tier: &str) -> (TestClient, PgPool, String, Uuid) {
-    let (mut client, _code) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (_share, token) = create_share(&mut client, collection, tier).await;
+    let (client, _code) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (_share, token) = create_share(&client, collection, tier).await;
     (client, pool, token, photo)
 }
 
@@ -121,7 +121,7 @@ async fn display_name_is_claimed_by_the_first_session(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn session_enforcement_follows_the_share_expiration(pool: PgPool) {
-    let (mut client, pool, token, photo) = setup(pool, "comment").await;
+    let (client, pool, token, photo) = setup(pool, "comment").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     let (response, cookie) = comment(&client, &base, "Ann", "hi", None).await;
@@ -145,7 +145,7 @@ async fn session_enforcement_follows_the_share_expiration(pool: PgPool) {
         .unwrap();
     let new_expiry = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             &format!(r#"{{"expires_at":"{new_expiry}"}}"#),
@@ -158,7 +158,7 @@ async fn session_enforcement_follows_the_share_expiration(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn guest_edits_their_own_comment(pool: PgPool) {
-    let (mut client, pool, token, photo) = setup(pool, "comment").await;
+    let (client, pool, token, photo) = setup(pool, "comment").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     let (response, cookie) = comment(&client, &base, "Ann", "original", None).await;
@@ -262,7 +262,7 @@ async fn guest_edits_their_own_comment(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     // The edit is audit-logged.
-    let response = client.signed("GET", "/api/v1/audit", "").await;
+    let response = client.authed("GET", "/api/v1/audit", "").await;
     let json = body_json(response).await;
     let actions: Vec<&str> = json
         .as_array()
@@ -282,7 +282,7 @@ async fn guest_edits_their_own_comment(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn guest_deletes_their_own_comment(pool: PgPool) {
-    let (mut client, pool, token, photo) = setup(pool, "comment").await;
+    let (client, pool, token, photo) = setup(pool, "comment").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     let (response, cookie) = comment(&client, &base, "Ann", "delete me", None).await;
@@ -325,7 +325,7 @@ async fn guest_deletes_their_own_comment(pool: PgPool) {
     assert!(html.contains("bob comment"), "other comments still visible");
 
     // Visible contribution counts exclude the tombstone.
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     assert_eq!(
         json[0]["contribution_counts"]["comments"].as_i64().unwrap(),
@@ -335,7 +335,7 @@ async fn guest_deletes_their_own_comment(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn guest_deletes_their_own_rating_and_color_tag(pool: PgPool) {
-    let (mut client, pool, token, photo) = setup(pool, "comment+rate").await;
+    let (client, pool, token, photo) = setup(pool, "comment+rate").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     // Ann claims her name with a comment, then rates and tags.
@@ -417,7 +417,7 @@ async fn guest_deletes_their_own_rating_and_color_tag(pool: PgPool) {
     assert!(hidden, "color tag is hidden, not hard-deleted");
 
     // Visible contribution counts exclude the hidden rows.
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     assert_eq!(
         json[0]["contribution_counts"]["ratings"].as_i64().unwrap(),

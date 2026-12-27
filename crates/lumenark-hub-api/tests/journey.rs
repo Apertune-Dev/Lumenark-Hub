@@ -13,14 +13,14 @@ use sqlx::PgPool;
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn complete_owner_to_guest_journey(pool: PgPool) {
     // Owner: enroll (TestClient::new), create a collection and a photo.
-    let (mut client, _recovery) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "Client proof").await;
-    let photo = create_photo(&mut client, collection, "Sunset over the bay").await;
-    let response = upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
+    let (client, _recovery) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "Client proof").await;
+    let photo = create_photo(&client, collection, "Sunset over the bay").await;
+    let response = upload_rendition(&client, photo, "webp", &fake_webp()).await;
     assert_eq!(response.status(), StatusCode::OK);
 
     // Owner: create a comment+rate share valid for 7 days.
-    let (share_id, token) = create_share(&mut client, collection, "comment+rate").await;
+    let (share_id, token) = create_share(&client, collection, "comment+rate").await;
 
     // Guest: browse the grid and the detail view with only the link.
     let request = Request::get(format!("/s/{token}"))
@@ -66,7 +66,7 @@ async fn complete_owner_to_guest_journey(pool: PgPool) {
     assert!(html.contains("Approved"));
 
     // Owner: the audit log shows both owner and guest actions.
-    let response = client.signed("GET", "/api/v1/audit", "").await;
+    let response = client.authed("GET", "/api/v1/audit", "").await;
     let json = body_json(response).await;
     let actions: Vec<&str> = json
         .as_array()
@@ -100,13 +100,13 @@ async fn complete_owner_to_guest_journey(pool: PgPool) {
     assert_eq!(client.send(request).await.status(), StatusCode::GONE);
 
     // A fresh share works again; revocation cuts it off: 404.
-    let (share_id2, token2) = create_share(&mut client, collection, "read").await;
+    let (share_id2, token2) = create_share(&client, collection, "read").await;
     let request = Request::get(format!("/s/{token2}"))
         .body(Body::empty())
         .unwrap();
     assert_eq!(client.send(request).await.status(), StatusCode::OK);
     let response = client
-        .signed("DELETE", &format!("/api/v1/shares/{share_id2}"), "")
+        .authed("DELETE", &format!("/api/v1/shares/{share_id2}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let request = Request::get(format!("/s/{token2}"))
@@ -121,13 +121,13 @@ async fn complete_owner_to_guest_journey(pool: PgPool) {
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     // Owner: enroll, a collection with two photos + renditions, a share.
-    let (mut client, _recovery) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "M3 journey").await;
-    let photo1 = create_photo(&mut client, collection, "First light").await;
-    let photo2 = create_photo(&mut client, collection, "Second light").await;
-    upload_rendition(&mut client, photo1, "webp", &fake_webp()).await;
-    upload_rendition(&mut client, photo2, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, "comment+rate").await;
+    let (client, _recovery) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "M3 journey").await;
+    let photo1 = create_photo(&client, collection, "First light").await;
+    let photo2 = create_photo(&client, collection, "Second light").await;
+    upload_rendition(&client, photo1, "webp", &fake_webp()).await;
+    upload_rendition(&client, photo2, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, "comment+rate").await;
     let base1 = format!("/s/{token}/photos/{photo1}");
 
     // Guest: browse, then contribute — the first contribution claims the
@@ -202,7 +202,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     // Owner lowers the tier to read: contributions are refused immediately,
     // then raises it back to comment+rate.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"read"}"#,
@@ -218,7 +218,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     .await;
     assert_eq!(response.status(), StatusCode::FORBIDDEN);
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"comment+rate"}"#,
@@ -229,7 +229,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     // Owner moderation: the list shows everything incl. the hidden rating;
     // hiding Ann's comment empties her from the thread, unhiding restores it.
     let response = client
-        .signed(
+        .authed(
             "GET",
             &format!("/api/v1/shares/{share_id}/contributions"),
             "",
@@ -241,7 +241,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     assert_eq!(json["ratings"].as_array().unwrap().len(), 1);
     assert!(json["ratings"][0]["hidden"].as_bool().unwrap());
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{comment_id}"),
             r#"{"hidden":true}"#,
@@ -256,7 +256,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     );
     assert!(html.contains("second"), "Bob's comment remains");
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/contributions/comments/{comment_id}"),
             r#"{"hidden":false}"#,
@@ -284,7 +284,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::GONE);
     let new_expiry = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             &format!(r#"{{"expires_at":"{new_expiry}"}}"#),
@@ -302,7 +302,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
 
     // Owner removes the second photo: it disappears from grid and detail.
     let response = client
-        .signed("DELETE", &format!("/api/v1/photos/{photo2}"), "")
+        .authed("DELETE", &format!("/api/v1/photos/{photo2}"), "")
         .await;
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
     let html = body_text(get_cookie(&client, &format!("/s/{token}"), None).await).await;
@@ -315,7 +315,7 @@ async fn m3_sharing_lifecycle_journey(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::NOT_FOUND);
 
     // The audit trail tells the whole story.
-    let response = client.signed("GET", "/api/v1/audit", "").await;
+    let response = client.authed("GET", "/api/v1/audit", "").await;
     let json = body_json(response).await;
     let actions: Vec<&str> = json
         .as_array()

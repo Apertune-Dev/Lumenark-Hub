@@ -11,11 +11,11 @@ use sqlx::PgPool;
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, "comment").await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, "comment").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     // comment tier: comment allowed, rating forbidden.
@@ -37,7 +37,7 @@ async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
 
     // Owner lowers the tier to read: comments are now forbidden too.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"read"}"#,
@@ -56,7 +56,7 @@ async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
 
     // Owner raises it to comment+rate: ratings allowed again, immediately.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"comment+rate"}"#,
@@ -75,11 +75,11 @@ async fn tier_change_is_enforced_on_the_next_request(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn expiration_extension_restores_access(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, "read").await;
+    let (client, _code) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, "read").await;
 
     // Force expiry into the past: access denied with 410.
     sqlx::query("UPDATE shares SET expires_at = now() - interval '1 hour' WHERE id = $1")
@@ -95,7 +95,7 @@ async fn expiration_extension_restores_access(pool: PgPool) {
     // Owner extends the expiration: access restored (spec scenario).
     let new_expiry = (chrono::Utc::now() + chrono::Duration::days(30)).to_rfc3339();
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             &format!(r#"{{"expires_at":"{new_expiry}"}}"#),
@@ -110,18 +110,18 @@ async fn expiration_extension_restores_access(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn patch_validation_and_unknown_share(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool).await;
-    let collection = create_collection(&mut client, "C").await;
-    let (share_id, _token) = create_share(&mut client, collection, "read").await;
+    let (client, _code) = TestClient::new(pool).await;
+    let collection = create_collection(&client, "C").await;
+    let (share_id, _token) = create_share(&client, collection, "read").await;
 
     // Empty patch.
     let response = client
-        .signed("PATCH", &format!("/api/v1/shares/{share_id}"), "{}")
+        .authed("PATCH", &format!("/api/v1/shares/{share_id}"), "{}")
         .await;
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // Invalid tier.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"admin"}"#,
@@ -131,7 +131,7 @@ async fn patch_validation_and_unknown_share(pool: PgPool) {
     // Past expiration.
     let past = (chrono::Utc::now() - chrono::Duration::days(1)).to_rfc3339();
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             &format!(r#"{{"expires_at":"{past}"}}"#),
@@ -140,7 +140,7 @@ async fn patch_validation_and_unknown_share(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::BAD_REQUEST);
     // Unknown share.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{}", uuid::Uuid::new_v4()),
             r#"{"tier":"read"}"#,
@@ -151,11 +151,11 @@ async fn patch_validation_and_unknown_share(pool: PgPool) {
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
 async fn share_list_includes_visible_contribution_counts(pool: PgPool) {
-    let (mut client, _code) = TestClient::new(pool.clone()).await;
-    let collection = create_collection(&mut client, "C").await;
-    let photo = create_photo(&mut client, collection, "P").await;
-    upload_rendition(&mut client, photo, "webp", &fake_webp()).await;
-    let (share_id, token) = create_share(&mut client, collection, "comment+rate").await;
+    let (client, _code) = TestClient::new(pool.clone()).await;
+    let collection = create_collection(&client, "C").await;
+    let photo = create_photo(&client, collection, "P").await;
+    upload_rendition(&client, photo, "webp", &fake_webp()).await;
+    let (share_id, token) = create_share(&client, collection, "comment+rate").await;
     let base = format!("/s/{token}/photos/{photo}");
 
     let response = post_json(
@@ -183,7 +183,7 @@ async fn share_list_includes_visible_contribution_counts(pool: PgPool) {
     .await;
     assert_eq!(response.status(), StatusCode::OK);
 
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     let counts = &json[0]["contribution_counts"];
     assert_eq!(counts["comments"].as_i64().unwrap(), 1);
@@ -196,7 +196,7 @@ async fn share_list_includes_visible_contribution_counts(pool: PgPool) {
         .execute(&pool)
         .await
         .unwrap();
-    let response = client.signed("GET", "/api/v1/shares", "").await;
+    let response = client.authed("GET", "/api/v1/shares", "").await;
     let json = body_json(response).await;
     assert_eq!(
         json[0]["contribution_counts"]["comments"].as_i64().unwrap(),
@@ -209,14 +209,14 @@ async fn share_list_includes_visible_contribution_counts(pool: PgPool) {
 
     // Share updates are audit-logged.
     let response = client
-        .signed(
+        .authed(
             "PATCH",
             &format!("/api/v1/shares/{share_id}"),
             r#"{"tier":"comment"}"#,
         )
         .await;
     assert_eq!(response.status(), StatusCode::OK);
-    let response = client.signed("GET", "/api/v1/audit", "").await;
+    let response = client.authed("GET", "/api/v1/audit", "").await;
     let json = body_json(response).await;
     let actions: Vec<&str> = json
         .as_array()

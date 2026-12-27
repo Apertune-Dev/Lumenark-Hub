@@ -1,5 +1,5 @@
 //! Shared helpers for end-to-end HTTP tests: real router, real PostgreSQL,
-//! real ed25519 signatures through the auth middleware.
+//! bearer API key authentication through the auth middleware (M3.5/ADR-012).
 //! Test helpers panic on failure by design; production code bans unwrap
 //! (clippy.toml's allow-unwrap-in-tests only covers #[test] fns, not helpers).
 // Each test crate compiles this module separately and uses a different
@@ -8,12 +8,9 @@
 #![allow(dead_code)]
 
 use axum::body::Body;
-use axum::http::{Request, Response, StatusCode};
-use base64::Engine;
-use base64::engine::general_purpose::STANDARD as BASE64;
-use ed25519_dalek::{Signer, SigningKey};
+use axum::http::{Request, Response, StatusCode, header};
 use lumenark_hub_api::{AppState, router};
-use lumenark_hub_core::{Algorithm, canonical_string, to_hex};
+use lumenark_hub_core::{sha256_bytes, to_hex};
 use lumenark_hub_storage::{BoxFuture, RenditionStore, StorageError};
 use sqlx::PgPool;
 use std::sync::{Arc, Mutex};
@@ -48,9 +45,16 @@ impl RenditionStore for MemoryStore {
 
 pub struct TestClient {
     pub app: axum::Router,
-    pub signing: SigningKey,
+    /// The client-generated bearer API key (64 hex chars, M3.5/ADR-012).
+    pub api_key: String,
     pub key_id: Uuid,
-    pub nonce_counter: u64,
+}
+
+/// Generate a fresh client API key: 32 random bytes as 64 hex chars.
+pub fn generate_api_key() -> String {
+    let mut bytes = [0u8; 32];
+    rand::fill(&mut bytes);
+    to_hex(&bytes)
 }
 
 impl TestClient {
@@ -104,12 +108,9 @@ impl TestClient {
 
     async fn enroll_with(state: AppState) -> (Self, String) {
         let app = router(state);
-        let mut secret = [0u8; 32];
-        rand::fill(&mut secret);
-        let signing = SigningKey::from_bytes(&secret);
-        let public_hex = to_hex(&signing.verifying_key().to_bytes());
+        let api_key = generate_api_key();
 
-        let body = format!(r#"{{"public_key":"{public_hex}","label":"test-device"}}"#);
+        let body = format!(r#"{{"api_key":"{api_key}","label":"test-device"}}"#);
         let request = Request::post("/api/v1/enroll")
             .header("content-type", "application/json")
             .body(Body::from(body))
@@ -122,42 +123,21 @@ impl TestClient {
         (
             Self {
                 app,
-                signing,
+                api_key,
                 key_id,
-                nonce_counter: 0,
             },
             recovery_code,
         )
     }
 
-    /// Build a signed request per design §4. `path` is used both as the
-    /// request URI and as the canonical path (no query string).
-    pub fn build_signed(
-        &self,
-        method: &str,
-        path: &str,
-        body: &str,
-        nonce: &str,
-        timestamp: &str,
-    ) -> Request<Body> {
-        let canonical = canonical_string(
-            Algorithm::Ed25519V1,
-            method,
-            path,
-            timestamp,
-            nonce,
-            body.as_bytes(),
-        );
-        let signature = self.signing.sign(canonical.as_bytes());
+    /// Build an authenticated request: `Authorization: Bearer <api_key>`
+    /// (M3.5/ADR-012). `path` is the request URI.
+    pub fn authed_request(&self, method: &str, path: &str, body: &str) -> Request<Body> {
         Request::builder()
             .method(method)
             .uri(path)
-            .header("content-type", "application/json")
-            .header("x-lumenark-key-id", self.key_id.to_string())
-            .header("x-lumenark-timestamp", timestamp)
-            .header("x-lumenark-nonce", nonce)
-            .header("x-lumenark-alg", "ed25519-v1")
-            .header("x-lumenark-signature", BASE64.encode(signature.to_bytes()))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.api_key))
+            .header(header::CONTENT_TYPE, "application/json")
             .body(Body::from(body.to_string()))
             .unwrap()
     }
@@ -166,46 +146,26 @@ impl TestClient {
         self.app.clone().oneshot(request).await.unwrap()
     }
 
-    /// Send a signed request with a fresh nonce and the current timestamp.
-    pub async fn signed(&mut self, method: &str, path: &str, body: &str) -> Response<Body> {
-        self.nonce_counter += 1;
-        let nonce = format!("nonce-{}-{}", self.key_id, self.nonce_counter);
-        let timestamp = chrono::Utc::now().timestamp().to_string();
-        let request = self.build_signed(method, path, body, &nonce, &timestamp);
+    /// Send an authenticated JSON request.
+    pub async fn authed(&self, method: &str, path: &str, body: &str) -> Response<Body> {
+        let request = self.authed_request(method, path, body);
         self.send(request).await
     }
 
-    /// Send a signed request with a raw body and a URI whose query string is
-    /// excluded from the signature (the canonical path is `Uri::path()`).
-    pub async fn signed_raw(
-        &mut self,
+    /// Send an authenticated request with a raw body and content type
+    /// (rendition uploads).
+    pub async fn authed_raw(
+        &self,
         method: &str,
         uri: &str,
-        sign_path: &str,
         content_type: &str,
         body: Vec<u8>,
     ) -> Response<Body> {
-        self.nonce_counter += 1;
-        let nonce = format!("nonce-{}-{}", self.key_id, self.nonce_counter);
-        let timestamp = chrono::Utc::now().timestamp().to_string();
-        let canonical = canonical_string(
-            Algorithm::Ed25519V1,
-            method,
-            sign_path,
-            &timestamp,
-            &nonce,
-            &body,
-        );
-        let signature = self.signing.sign(canonical.as_bytes());
         let request = Request::builder()
             .method(method)
             .uri(uri)
-            .header("content-type", content_type)
-            .header("x-lumenark-key-id", self.key_id.to_string())
-            .header("x-lumenark-timestamp", &timestamp)
-            .header("x-lumenark-nonce", &nonce)
-            .header("x-lumenark-alg", "ed25519-v1")
-            .header("x-lumenark-signature", BASE64.encode(signature.to_bytes()))
+            .header(header::AUTHORIZATION, format!("Bearer {}", self.api_key))
+            .header(header::CONTENT_TYPE, content_type)
             .body(Body::from(body))
             .unwrap();
         self.send(request).await
@@ -227,42 +187,39 @@ pub async fn body_text(response: Response<Body>) -> String {
 }
 
 /// Pair a second key over HTTP; returns (signing key, key id).
-pub async fn pair_second_key(client: &mut TestClient) -> (SigningKey, String) {
-    let response = client.signed("POST", "/api/v1/pairing-codes", "").await;
+pub async fn pair_second_key(client: &TestClient) -> (String, String) {
+    let response = client.authed("POST", "/api/v1/pairing-codes", "").await;
     assert_eq!(response.status(), StatusCode::OK);
     let json = body_json(response).await;
     let code = json["code"].as_str().unwrap().to_string();
 
-    let mut secret = [0u8; 32];
-    rand::fill(&mut secret);
-    let other = SigningKey::from_bytes(&secret);
-    let other_hex = to_hex(&other.verifying_key().to_bytes());
-    let body = format!(r#"{{"code":"{code}","public_key":"{other_hex}","label":"second"}}"#);
+    let api_key = generate_api_key();
+    let body = format!(r#"{{"code":"{code}","api_key":"{api_key}","label":"second"}}"#);
     let request = Request::post("/api/v1/pair")
-        .header("content-type", "application/json")
+        .header(header::CONTENT_TYPE, "application/json")
         .body(Body::from(body))
         .unwrap();
     let response = client.send(request).await;
     assert_eq!(response.status(), StatusCode::OK);
     let json = body_json(response).await;
     let key_id = json["key_id"].as_str().unwrap().to_string();
-    (other, key_id)
+    (api_key, key_id)
 }
 
-/// Create a collection over the signed API; returns its id.
-pub async fn create_collection(client: &mut TestClient, name: &str) -> Uuid {
+/// Create a collection over the authenticated API; returns its id.
+pub async fn create_collection(client: &TestClient, name: &str) -> Uuid {
     let body = format!(r#"{{"name":"{name}"}}"#);
-    let response = client.signed("POST", "/api/v1/collections", &body).await;
+    let response = client.authed("POST", "/api/v1/collections", &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let json = body_json(response).await;
     Uuid::parse_str(json["id"].as_str().unwrap()).unwrap()
 }
 
 /// Add a photo to a collection; returns its id.
-pub async fn create_photo(client: &mut TestClient, collection_id: Uuid, title: &str) -> Uuid {
+pub async fn create_photo(client: &TestClient, collection_id: Uuid, title: &str) -> Uuid {
     let body = format!(r#"{{"title":"{title}","caption":"a caption","metadata":{{"iso":100}}}}"#);
     let response = client
-        .signed(
+        .authed(
             "POST",
             &format!("/api/v1/collections/{collection_id}/photos"),
             &body,
@@ -282,38 +239,26 @@ pub fn fake_webp() -> Vec<u8> {
     bytes
 }
 
-/// Upload a rendition over the signed API (query string excluded from the
-/// signature); returns the response.
+/// Upload a rendition over the authenticated API; returns the response.
 pub async fn upload_rendition(
-    client: &mut TestClient,
+    client: &TestClient,
     photo_id: Uuid,
     format: &str,
     bytes: &[u8],
 ) -> Response<Body> {
     let uri = format!("/api/v1/photos/{photo_id}/rendition?format={format}&width=2048&height=1365");
-    let sign_path = format!("/api/v1/photos/{photo_id}/rendition");
     client
-        .signed_raw(
-            "PUT",
-            &uri,
-            &sign_path,
-            "application/octet-stream",
-            bytes.to_vec(),
-        )
+        .authed_raw("PUT", &uri, "application/octet-stream", bytes.to_vec())
         .await
 }
 
-/// Create a share over the signed API; returns (share id, link token).
-pub async fn create_share(
-    client: &mut TestClient,
-    collection_id: Uuid,
-    tier: &str,
-) -> (Uuid, String) {
+/// Create a share over the authenticated API; returns (share id, link token).
+pub async fn create_share(client: &TestClient, collection_id: Uuid, tier: &str) -> (Uuid, String) {
     let expires = (chrono::Utc::now() + chrono::Duration::days(7)).to_rfc3339();
     let body = format!(
         r#"{{"collection_id":"{collection_id}","tier":"{tier}","expires_at":"{expires}"}}"#
     );
-    let response = client.signed("POST", "/api/v1/shares", &body).await;
+    let response = client.authed("POST", "/api/v1/shares", &body).await;
     assert_eq!(response.status(), StatusCode::CREATED);
     let json = body_json(response).await;
     let id = Uuid::parse_str(json["id"].as_str().unwrap()).unwrap();
@@ -415,27 +360,25 @@ pub async fn get_cookie(client: &TestClient, path: &str, cookie: Option<&str>) -
 /// enroll is first-owner-only). For foreign-ownership 404 tests: foreign and
 /// missing resources must be indistinguishable.
 pub async fn foreign_client(client: &TestClient, pool: &PgPool) -> TestClient {
-    let mut secret = [0u8; 32];
-    rand::fill(&mut secret);
-    let signing = SigningKey::from_bytes(&secret);
-    let public_key = signing.verifying_key().to_bytes();
+    let api_key = generate_api_key();
+    let key_bytes = lumenark_hub_core::from_hex(&api_key).unwrap();
+    let key_hash = sha256_bytes(&key_bytes);
     let user_id: Uuid = sqlx::query_scalar("INSERT INTO users DEFAULT VALUES RETURNING id")
         .fetch_one(pool)
         .await
         .unwrap();
     let key_id: Uuid = sqlx::query_scalar(
-        "INSERT INTO device_keys (user_id, public_key, label)
-         VALUES ($1, $2, 'foreign') RETURNING id",
+        "INSERT INTO device_keys (user_id, key_hash, label, algorithm)
+         VALUES ($1, $2, 'foreign', 'bearer-v1') RETURNING id",
     )
     .bind(user_id)
-    .bind(public_key.as_slice())
+    .bind(key_hash.as_slice())
     .fetch_one(pool)
     .await
     .unwrap();
     TestClient {
         app: client.app.clone(),
-        signing,
+        api_key,
         key_id,
-        nonce_counter: 0,
     }
 }

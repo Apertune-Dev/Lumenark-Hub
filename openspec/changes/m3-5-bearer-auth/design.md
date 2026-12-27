@@ -170,3 +170,22 @@ health) and the guest gallery are untouched.
 
 Refinements recorded during implementation; the sections above remain the
 design of record.
+- **Slice 2 (auth switch, atomic).** Landed together as planned: `DeviceKeyRow`
+  (`public_key` → `Option`, + `key_hash`), identity crate (`check_api_key`,
+  `authenticate()` replacing `verify_signature()`, enroll/pair/recover by hash
+  with `bearer-v1`), middleware (`Authorization: Bearer`, scheme
+  case-insensitive, credential extracted to an owned `String` **before** any
+  await — `&Request` is not Send because axum's Body is not Sync), request
+  shapes (`{"api_key", "label"}`), `AppState.max_body_bytes` removed (no more
+  body buffering for hashing), error mapping (`InvalidApiKey` → 400).
+  Test helpers migrated (`TestClient.api_key`, `authed`/`authed_raw` replacing
+  `signed`/`signed_raw`, `pair_second_key` returns the api key,
+  `foreign_client` inserts `key_hash`); `tests/http.rs` nonce/tamper cases
+  replaced by malformed/unknown-key and case-insensitive-scheme cases;
+  identity tests use deterministic 64-hex keys + a new `authenticate` test.
+  74 tests green (http.rs net −1: nonce/tamper cases removed, scheme case
+  added). `base64` dropped from the api crate and `ed25519-dalek` from the
+  identity crate already here (both unused after the switch); the CLI and
+  workspace-level removals remain for slice 3. The `auth_nonces` table and
+  `record_nonce`/`cleanup_expired_nonces` db functions are now unused —
+  function removal and table cleanup deferred to slice 3 / M6.
