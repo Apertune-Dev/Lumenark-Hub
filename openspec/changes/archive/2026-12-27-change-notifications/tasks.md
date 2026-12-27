@@ -34,13 +34,13 @@ branches, merged in order. No implementation before this change is approved and 
 
 ## Slice 3 — Finale
 
-- [ ] Merge the delta (`specs/sync/spec.md`) into `openspec/specs/sync/spec.md`
-- [ ] Archive the change
+- [x] Merge the delta (`specs/sync/spec.md`) into `openspec/specs/sync/spec.md`
+- [x] Archive the change
       (`git mv openspec/changes/change-notifications openspec/changes/archive/<date>-change-notifications/`
       + update links)
-- [ ] Roadmap/status updated per owner direction (post-roadmap change — see proposal
-      open points)
-- [ ] All five checks green
+- [x] Roadmap/status updated per owner direction (post-roadmap change — owner chose a
+      new M7 milestone row, 2026-12-27)
+- [x] All five checks green
 
 ## Deferred (explicitly not in this change)
 

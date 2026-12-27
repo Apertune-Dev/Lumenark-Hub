@@ -2,11 +2,11 @@
 
 This file is the **only** place where project status is recorded.
 
-**Current status: M1, M2, M3, M3.5, M4, M5 and M6 complete — the Hub roadmap is done.**
+**Current status: M1, M2, M3, M3.5, M4, M5, M6 and M7 complete — the Hub roadmap is done.**
 Milestones become binding through the
-OpenSpec workflow (propose → apply → archive). All seven OpenSpec changes (M1 core
+OpenSpec workflow (propose → apply → archive). All eight OpenSpec changes (M1 core
 server & identity, M2 web gallery, M3 sharing, M3.5 bearer API key auth, M4 collaboration
-& sync, M5 conflict resolution, M6 packaging & docs) are complete and archived — see the
+& sync, M5 conflict resolution, M6 packaging & docs, M7 change notifications) are complete and archived — see the
 milestone table. M3.5
 (bearer API key auth, ADR-012) replaced the shipped request-signing mechanism before M4
 built on it. M4 (collaboration & sync) delivered Hub-side collaborative projects,
@@ -24,7 +24,14 @@ enforcement with 426 `tls_required` plus a public `/api/v1/version` endpoint
 backup/restore docs, a pinned multi-stage Containerfile with compose and Quadlet
 units (OQ-15), .deb/.rpm packages with a hardened systemd unit (OQ-16), and
 deployment docs with Caddy/nginx TLS examples; its design questions
-(OQ-14…OQ-18) were decided on 2026-12-27. Remaining work is Lumenark
+(OQ-14…OQ-18) were decided on 2026-12-27. M7 (change notifications) is complete
+and archived — a server-initiated SSE hint channel (`GET /api/v1/events`) so
+collaborators pull immediately when another client's edit lands instead of waiting
+for their next scheduled poll; hints carry only the project id and head seq (never
+payloads), membership is filtered at send time, pull stays authoritative, and
+offline-first is preserved; its open points were answered with the recommended
+options (SSE transport, change hints only, one multiplexed stream per key, stream
+cap 4). Remaining work is Lumenark
 desktop-app scope, coordinated in the Lumenark repository.
 
 ## Milestones
@@ -38,10 +45,12 @@ desktop-app scope, coordinated in the Lumenark repository.
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m4-collaboration-sync/proposal.md) |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m5-conflict-resolution/proposal.md) |
 | M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m6-packaging-docs/proposal.md) |
+| M7: Change notifications | Server-initiated SSE hint channel (`GET /api/v1/events`): collaborators pull immediately on another client's edit instead of waiting for the next scheduled poll; hints only (project id + head seq, never payloads), membership-filtered at send time, pull stays authoritative, offline-first preserved | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-change-notifications/proposal.md) |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
 M4–M5 deliver collaboration and sync (COLLAB, SYNC); M6 delivers platform and packaging
-requirements (platform spec, SEC, REL, COMP).
+requirements (platform spec, SEC, REL, COMP); M7 delivers near-real-time change
+propagation (sync spec, server change notifications).
 
 ## Open decisions
 
@@ -81,10 +90,11 @@ the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
-- M1–M6 are complete on `main`; the Hub roadmap is done. Explicitly deferred
-  (archived M6 change, "Deferred" section): registry publishing / CI release
+- M1–M7 are complete on `main`; the Hub roadmap is done. Explicitly deferred
+  (archived M6 and M7 changes, "Deferred" sections): registry publishing / CI release
   pipelines for images and packages, built-in TLS termination (decided against,
-  OQ-14), Hub-to-hub federation, mobile apps, telemetry.
+  OQ-14), Hub-to-hub federation, mobile apps, telemetry, WebSocket transport and
+  additional notification event types (file-request-ready, membership, share-guest).
 - The Lumenark desktop app does not yet expose the Share dialog, Hub connection settings,
   conflict resolution dialog, or the "adopt guest rating/label" action (ADR-007) — those
   are Lumenark-side changes that must be coordinated with the Lumenark repository and its
