@@ -136,7 +136,7 @@ async fn head_on_connect_then_changes_hint_on_push(pool: PgPool) {
     .await;
     assert_eq!(cursor, 2);
     assert_eq!(
-        next_msg(&mut rx).await,
+        next_hint(&mut rx).await,
         StreamMsg::Changes {
             project_id: project,
             seq: 2
