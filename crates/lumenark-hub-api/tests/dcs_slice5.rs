@@ -139,7 +139,7 @@ async fn file_requested_reaches_edit_members_except_the_requester(pool: PgPool) 
     let request_id = Uuid::parse_str(json["id"].as_str().unwrap()).unwrap();
 
     // H5: members with the edit role (the owner has all rights) get the
-    // hint; the requester's own user and view-role members do not.
+    // hint; the requesting key and view-role members do not.
     expect_hint(
         &mut owner_rx,
         StreamMsg::FileRequested {
@@ -150,6 +150,52 @@ async fn file_requested_reaches_edit_members_except_the_requester(pool: PgPool) 
     .await;
     assert_no_hints(&mut editor_rx, Duration::from_millis(300)).await;
     assert_no_hints(&mut viewer_rx, Duration::from_millis(300)).await;
+}
+
+/// H11 (stream-shutdown-and-file-requested-audience slice 1): the
+/// `file_requested` exclusion is per API key, not per user — the
+/// requester's other computers (same user, different key) ARE told.
+#[sqlx::test(migrations = "../lumenark-hub-db/migrations")]
+async fn file_requested_reaches_the_requesters_other_keys_not_the_requesting_key(pool: PgPool) {
+    let (_owner, editor, _viewer, project, state, mut owner_rx, mut editor_rx, mut _viewer_rx) =
+        setup_project_streams(&pool).await;
+
+    // The editor pairs a second computer: same user, different key.
+    let (_second_api_key, second_key_id) = pair_second_key(&editor).await;
+    let second_key_id = Uuid::parse_str(&second_key_id).unwrap();
+    let mut second_rx = spawn_stream(&state, second_key_id);
+    assert_eq!(
+        next_msg(&mut second_rx).await,
+        StreamMsg::Head {
+            project_id: project,
+            seq: 0
+        }
+    );
+    settle_streams().await;
+
+    // The editor creates a file request with their FIRST key.
+    let record_id = Uuid::new_v4();
+    let body = serde_json::json!({"record_id": record_id, "file_kind": "original"}).to_string();
+    let response = editor
+        .authed(
+            "POST",
+            &format!("/api/v1/projects/{project}/file-requests"),
+            &body,
+        )
+        .await;
+    assert_eq!(response.status(), StatusCode::CREATED);
+    let json = body_json(response).await;
+    let request_id = Uuid::parse_str(json["id"].as_str().unwrap()).unwrap();
+
+    // H11: the owner and the requester's OTHER key get the hint...
+    let expected = StreamMsg::FileRequested {
+        project_id: project,
+        request_id,
+    };
+    expect_hint(&mut owner_rx, expected.clone()).await;
+    expect_hint(&mut second_rx, expected).await;
+    // ...but the requesting key's own stream does not.
+    assert_no_hints(&mut editor_rx, Duration::from_millis(300)).await;
 }
 
 #[sqlx::test(migrations = "../lumenark-hub-db/migrations")]

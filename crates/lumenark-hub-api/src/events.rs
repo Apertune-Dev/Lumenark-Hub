@@ -29,11 +29,12 @@ pub enum EventHint {
     /// A project's change log grew to `seq`. Audience: project members.
     Changes { project_id: Uuid, seq: i64 },
     /// A file request was created. Audience: project members with the edit
-    /// role, except the requester's user.
+    /// role, except the API key that created the request — the requester's
+    /// other keys (same user) ARE notified (H11).
     FileRequested {
         project_id: Uuid,
         request_id: Uuid,
-        requester_user_id: Uuid,
+        requester_key_id: Uuid,
     },
     /// A file request was fulfilled. Audience: the requester's user only.
     FileReady {
@@ -181,8 +182,9 @@ async fn send_head(
 }
 
 /// Audience check for `file_requested` (H5): project members with the edit
-/// role; the owner has all rights. The requester's own user is excluded by
-/// the caller.
+/// role; the owner has all rights. The requesting key is excluded by the
+/// caller (H11); the requester's other keys pass this check like any other
+/// member's key.
 async fn can_receive_file_requested(
     conn: &mut sqlx::PgConnection,
     project_id: Uuid,
@@ -235,9 +237,11 @@ async fn handle_event(
         EventHint::FileRequested {
             project_id,
             request_id,
-            requester_user_id,
+            requester_key_id,
         } => {
-            if user_id == requester_user_id {
+            // H11: exclude only the requesting key; the requester's other
+            // keys (same user) are notified.
+            if key_id == requester_key_id {
                 return true;
             }
             match can_receive_file_requested(conn, project_id, key_id, user_id).await {
