@@ -19,6 +19,16 @@ use std::time::Duration;
 /// Default per-IP+token limit for guest contribution routes (M2 design §8).
 pub const DEFAULT_CONTRIBUTION_LIMIT_PER_MIN: u32 = 30;
 
+/// Default per-key rate limit for authenticated API requests
+/// (desktop-client-support design §H2). Override with
+/// `HUB_KEY_RATE_LIMIT_PER_MIN`.
+pub const DEFAULT_KEY_RATE_LIMIT_PER_MIN: u32 = 600;
+
+/// Default maximum push body size in bytes (desktop-client-support design
+/// §H4): edit graphs with painted masks can exceed axum's 2 MiB default.
+/// Override with `HUB_MAX_PUSH_BYTES`.
+pub const DEFAULT_MAX_PUSH_BYTES: usize = 32 * 1024 * 1024;
+
 /// Default maximum file-relay upload size: 512 MiB (M4 design §4;
 /// originals are large). Override with `HUB_MAX_FILE_RELAY_BYTES`.
 pub const DEFAULT_MAX_FILE_RELAY_BYTES: usize = 512 * 1024 * 1024;
@@ -48,6 +58,9 @@ pub struct AppState {
     pub pool: PgPool,
     /// Per-IP rate limiter for the rate-limited endpoints (design §8).
     pub limiter: Arc<DefaultKeyedRateLimiter<String>>,
+    /// Per-key rate limiter for authenticated requests
+    /// (desktop-client-support design §H2, `HUB_KEY_RATE_LIMIT_PER_MIN`).
+    pub key_limiter: Arc<DefaultKeyedRateLimiter<String>>,
     /// Stricter limiter for guest contribution routes, keyed by IP + share
     /// token (M2 design §8).
     pub contribution_limiter: Arc<DefaultKeyedRateLimiter<String>>,
@@ -62,6 +75,9 @@ pub struct AppState {
     /// Maximum accepted file-relay upload size in bytes
     /// (`HUB_MAX_FILE_RELAY_BYTES`, M4 design §4).
     pub max_file_relay_bytes: usize,
+    /// Maximum accepted change-push body size in bytes
+    /// (`HUB_MAX_PUSH_BYTES`, desktop-client-support design §H4).
+    pub max_push_bytes: usize,
     /// Stale file-request TTL in seconds for housekeeping
     /// (`HUB_FILE_REQUEST_TTL_SECONDS`, M4 design §4).
     pub file_request_ttl_seconds: i64,
@@ -92,10 +108,15 @@ impl AppState {
             std::num::NonZeroU32::new(rate_limit_per_minute).unwrap_or(std::num::NonZeroU32::MIN);
         let contribution_burst = std::num::NonZeroU32::new(DEFAULT_CONTRIBUTION_LIMIT_PER_MIN)
             .unwrap_or(std::num::NonZeroU32::MIN);
+        let key_burst = std::num::NonZeroU32::new(DEFAULT_KEY_RATE_LIMIT_PER_MIN)
+            .unwrap_or(std::num::NonZeroU32::MIN);
         Self {
             pool,
             limiter: Arc::new(governor::RateLimiter::keyed(governor::Quota::per_minute(
                 burst,
+            ))),
+            key_limiter: Arc::new(governor::RateLimiter::keyed(governor::Quota::per_minute(
+                key_burst,
             ))),
             contribution_limiter: Arc::new(governor::RateLimiter::keyed(
                 governor::Quota::per_minute(contribution_burst),
@@ -104,6 +125,7 @@ impl AppState {
             max_rendition_bytes,
             gallery_page_size: 100,
             max_file_relay_bytes: DEFAULT_MAX_FILE_RELAY_BYTES,
+            max_push_bytes: DEFAULT_MAX_PUSH_BYTES,
             file_request_ttl_seconds: DEFAULT_FILE_REQUEST_TTL_SECONDS,
             require_tls: true,
             events_tx: tokio::sync::broadcast::channel(EVENT_BROADCAST_CAPACITY).0,
@@ -125,6 +147,23 @@ impl AppState {
         self.contribution_limiter = Arc::new(governor::RateLimiter::keyed(
             governor::Quota::per_minute(burst),
         ));
+        self
+    }
+
+    /// Override the per-key rate limit (tests and
+    /// `HUB_KEY_RATE_LIMIT_PER_MIN`).
+    pub fn with_key_rate_limit(mut self, per_minute: u32) -> Self {
+        let burst = std::num::NonZeroU32::new(per_minute).unwrap_or(std::num::NonZeroU32::MIN);
+        self.key_limiter = Arc::new(governor::RateLimiter::keyed(governor::Quota::per_minute(
+            burst,
+        )));
+        self
+    }
+
+    /// Override the maximum change-push body size (tests and
+    /// `HUB_MAX_PUSH_BYTES`).
+    pub fn with_max_push_bytes(mut self, bytes: usize) -> Self {
+        self.max_push_bytes = bytes.max(1);
         self
     }
 

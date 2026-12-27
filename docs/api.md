@@ -48,8 +48,15 @@ chars>", "label": "..."}` (the client-generated key); `pair`/`recover` also
 take `"code"`. Pairing codes are 20 Crockford-base32 characters, recovery
 codes 26; only their SHA-256 hashes are stored, like API keys.
 
-Rate limit: 10 requests/minute per client IP on all routes (override with
-`HUB_RATE_LIMIT_PER_MIN`); exceeded requests get `429 rate_limited`.
+Rate limit: requests with a valid bearer key are limited **per key**
+(`HUB_KEY_RATE_LIMIT_PER_MIN`, default 600/minute); requests without a valid
+key — missing, malformed, invalid, or revoked — are limited **per client IP**
+(`HUB_RATE_LIMIT_PER_MIN`, default 10/minute) and then receive the normal
+`401`. The two buckets are separate, so failures from one address never block
+valid keys from that address, and `X-Forwarded-For` is ignored (TCP peer
+address only). Every `429 rate_limited` response carries a `Retry-After`
+header in seconds. `GET /api/v1/events` is exempt from the request limiter
+(bounded by the per-key stream cap instead).
 
 ## Trying it locally (dev)
 
@@ -245,7 +252,7 @@ JSON, and a `tombstone` flag. Every record carries `author_key_id` and an
 
 | Method & path | Access | Purpose |
 |---|---|---|
-| `POST /api/v1/projects/{id}/changes` | member | Push a batch `{"base_cursor","changes":[...]}` (1–500) → `{"results":[...],"cursor"}`. Per-change results in request order: `accepted` (with `seq`), `duplicate` (retry of an existing change id), `conflict` (server changed the same record+field since `base_cursor` — **not stored**; resolution flows arrive with M5), `invalid` (validation message) |
+| `POST /api/v1/projects/{id}/changes` | member | Push a batch `{"base_cursor","changes":[...]}` (1–500) → `{"results":[...],"cursor"}`. Body over `HUB_MAX_PUSH_BYTES` (default 32 MiB) → `413 too_large` with the limit in the message. Per-change results in request order: `accepted` (with `seq`), `duplicate` (retry of an existing change id), `conflict` (server changed the same record+field since `base_cursor` — **not stored**; resolution flows arrive with M5), `invalid` (validation message) |
 | `GET /api/v1/projects/{id}/changes?since=<cursor>&limit=<n>` | member | Pull changes with `seq > since` in delivery order (limit default 500, max 1000) → `{"changes":[...],"cursor","pending_file_requests":[...]}`. Advance the cursor only after applying; interrupted syncs resume from the last consistent cursor |
 | `GET /api/v1/projects/{id}/snapshot` | member | Baseline sync: the complete change log + current cursor for a first sync; the client folds it into full project state |
 

@@ -75,6 +75,25 @@ impl TestClient {
         Self::with_limits(pool, rate_limit_per_minute, 10 * 1024 * 1024).await
     }
 
+    /// Build a client with explicit IP rate limit, per-key rate limit, and
+    /// push body cap (desktop-client-support slice 1 tests).
+    pub async fn with_rate_limits(
+        pool: PgPool,
+        ip_per_minute: u32,
+        key_per_minute: u32,
+        max_push_bytes: usize,
+    ) -> (Self, String) {
+        let state = AppState::new(
+            pool,
+            ip_per_minute,
+            Arc::new(MemoryStore::default()),
+            10 * 1024 * 1024,
+        )
+        .with_key_rate_limit(key_per_minute)
+        .with_max_push_bytes(max_push_bytes);
+        Self::enroll_with(state).await
+    }
+
     pub async fn with_limits(
         pool: PgPool,
         rate_limit_per_minute: u32,

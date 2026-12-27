@@ -67,6 +67,18 @@ async fn run() -> Result<(), StartupError> {
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(10);
+    // Per-key rate limit for authenticated requests (desktop-client-support
+    // slice 1, design §H2).
+    let key_rate_limit_per_minute: u32 = std::env::var("HUB_KEY_RATE_LIMIT_PER_MIN")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(lumenark_hub_api::DEFAULT_KEY_RATE_LIMIT_PER_MIN);
+    // Maximum change-push body size (desktop-client-support slice 1,
+    // design §H4).
+    let max_push_bytes: usize = std::env::var("HUB_MAX_PUSH_BYTES")
+        .ok()
+        .and_then(|v| v.parse().ok())
+        .unwrap_or(lumenark_hub_api::DEFAULT_MAX_PUSH_BYTES);
     let data_dir = std::env::var("HUB_DATA_DIR").unwrap_or_else(|_| "./var".to_string());
     let max_rendition_bytes: usize = std::env::var("HUB_MAX_RENDITION_BYTES")
         .ok()
@@ -101,6 +113,8 @@ async fn run() -> Result<(), StartupError> {
 
     let store: Arc<dyn RenditionStore> = Arc::new(FilesystemStore::new(data_dir.as_str()));
     let state = AppState::new(pool, rate_limit_per_minute, store, max_rendition_bytes)
+        .with_key_rate_limit(key_rate_limit_per_minute)
+        .with_max_push_bytes(max_push_bytes)
         .with_gallery_page_size(gallery_page_size)
         .with_max_file_relay_bytes(max_file_relay_bytes)
         .with_file_request_ttl_seconds(file_request_ttl_seconds)
@@ -135,7 +149,8 @@ async fn run() -> Result<(), StartupError> {
     let app = router(state);
     let listener = tokio::net::TcpListener::bind(bind).await?;
     eprintln!(
-        "lumenark-hub listening on http://{bind} (rate limit {rate_limit_per_minute}/min, data dir {data_dir})"
+        "lumenark-hub listening on http://{bind} (rate limit {rate_limit_per_minute}/min per IP, \
+         {key_rate_limit_per_minute}/min per key, data dir {data_dir})"
     );
     axum::serve(
         listener,

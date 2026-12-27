@@ -178,12 +178,15 @@ certbot --nginx -d hub.example.com   # obtains and auto-renews the certificate
 - **Loopback upstream:** the proxy's connections to the Hub come from
   127.0.0.1, so they pass `require_tls` in topology B — this is the
   intended "same-host reverse proxy" case (OQ-14).
-- **Rate-limit bucket:** the Hub keys rate limits on the TCP peer address
+- **Rate-limit buckets:** the Hub keys rate limits on the TCP peer address
   and deliberately ignores `X-Forwarded-For` (client-supplied headers are
-  spoofable and must not bypass limits). Behind a proxy, all clients
-  therefore share the loopback bucket. If per-client limits matter, add
-  them at the proxy (e.g. nginx `limit_req_zone`/`limit_req`) and raise
-  `HUB_RATE_LIMIT_PER_MIN` accordingly.
+  spoofable and must not bypass limits). Requests **with a valid key** are
+  limited per key (`HUB_KEY_RATE_LIMIT_PER_MIN`), so authenticated clients
+  behind a proxy do not share one bucket; requests **without a valid key**
+  share the per-IP bucket (`HUB_RATE_LIMIT_PER_MIN`), which behind a proxy
+  is the loopback bucket. If per-client limits for unauthenticated traffic
+  matter, add them at the proxy (e.g. nginx `limit_req_zone`/`limit_req`)
+  and raise `HUB_RATE_LIMIT_PER_MIN` accordingly.
 - **Notification stream:** `GET /api/v1/events` is a long-lived SSE
   response. nginx must not buffer it (see the `location /api/v1/events`
   block above: `proxy_buffering off`, raised `proxy_read_timeout`);
@@ -206,7 +209,9 @@ All configuration is environment-only; the container image sets
 | `HUB_DATABASE_URL` | — (required) | `postgres://user:pass@host:5432/dbname` |
 | `HUB_BIND_ADDR` | `127.0.0.1:8080` | Listen address; use `0.0.0.0:8080` in containers |
 | `HUB_DATA_DIR` | `./var` | Rendition + relay storage (`/data` in the image) |
-| `HUB_RATE_LIMIT_PER_MIN` | `10` | Per-peer-IP rate limit on API routes |
+| `HUB_RATE_LIMIT_PER_MIN` | `10` | Per-peer-IP rate limit for requests without a valid key (incl. failed authentication) |
+| `HUB_KEY_RATE_LIMIT_PER_MIN` | `600` | Per-key rate limit for requests with a valid bearer key |
+| `HUB_MAX_PUSH_BYTES` | `33554432` (32 MiB) | Change-push body cap; over → `413 too_large` |
 | `HUB_MAX_RENDITION_BYTES` | `10485760` (10 MiB) | Rendition upload cap (also the route body limit) |
 | `HUB_GALLERY_PAGE_SIZE` | `100` | Gallery grid page size |
 | `HUB_MAX_FILE_RELAY_BYTES` | `536870912` (512 MiB) | File-relay upload cap (originals are large) |

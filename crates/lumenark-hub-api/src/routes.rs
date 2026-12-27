@@ -4,8 +4,9 @@
 //! (collections, photos, rendition upload, shares). Rate limiting wraps
 //! both groups (design §8).
 
-use axum::extract::{Path, Query, State};
+use axum::extract::{Path, Query, Request, State};
 use axum::http::StatusCode;
+use axum::middleware::Next;
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, patch, post, put};
 use axum::{Extension, Json, Router};
@@ -231,6 +232,10 @@ pub fn router(state: AppState) -> Router {
     // Body limit for relay uploads, captured before state moves into the
     // router (M4 slice 4).
     let relay_limit = state.max_file_relay_bytes;
+    // Body limit for change pushes, captured before state moves into the
+    // router (desktop-client-support slice 1, design §H4): edit graphs
+    // with painted masks can exceed axum's 2 MiB default.
+    let push_limit = state.max_push_bytes;
     // Body limit for rendition uploads, captured before state moves into
     // the router (M6 slice 1): axum's default 2 MiB would otherwise
     // reject uploads the configured cap allows.
@@ -292,10 +297,20 @@ pub fn router(state: AppState) -> Router {
             post(redeem_project_invitation),
         )
         .route("/identity/display-name", patch(set_display_name))
-        // M4 slice 3 (design §3): change log & sync.
+        // M4 slice 3 (design §3): change log & sync. The push carries its
+        // own body limit (desktop-client-support slice 1, design §H4): the
+        // middleware answers over-limit pushes with the JSON 413
+        // `too_large` error; DefaultBodyLimit at the same value is the
+        // backstop for the buffered body.
         .route(
             "/projects/{id}/changes",
-            post(push_changes).get(pull_changes),
+            post(push_changes)
+                .layer::<_, std::convert::Infallible>(axum::middleware::from_fn_with_state(
+                    state.clone(),
+                    push_body_limit,
+                ))
+                .layer(axum::extract::DefaultBodyLimit::max(push_limit))
+                .get(pull_changes),
         )
         .route("/projects/{id}/snapshot", get(get_project_snapshot))
         // M4 slice 4 (design §4): store-and-forward file requests. The
@@ -315,14 +330,12 @@ pub fn router(state: AppState) -> Router {
         // M5 slice 2 (design §3–§4): outcome reports + project audit view.
         .route("/projects/{id}/resolutions", post(report_resolution))
         .route("/projects/{id}/audit", get(get_project_audit))
-        // Last added layer runs first: rate limiting before authentication.
+        // Last added layer runs first: combined authentication and rate
+        // limiting (desktop-client-support slice 1, design §H2) — valid
+        // keys are limited per key, requests without a valid key per IP.
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
-            auth::auth_middleware,
-        ))
-        .layer(axum::middleware::from_fn_with_state(
-            state.clone(),
-            auth::rate_limit,
+            auth::auth_and_rate_limit,
         ));
 
     // Change notifications (design §2): a long-lived SSE stream, so it is
@@ -342,6 +355,31 @@ pub fn router(state: AppState) -> Router {
 
 async fn health() -> &'static str {
     "ok"
+}
+
+/// Body size limit for change pushes (desktop-client-support slice 1,
+/// design §H4). Buffers the body up to `max_push_bytes` and answers
+/// over-limit pushes with the JSON `413 too_large` error stating the
+/// limit, instead of axum's plain-text rejection. Runs after
+/// authentication (group layer), so unauthenticated pushes are refused
+/// before any buffering. The route's `DefaultBodyLimit` is set to the same
+/// value as a backstop for the buffered body.
+async fn push_body_limit(State(state): State<AppState>, request: Request, next: Next) -> Response {
+    let limit = state.max_push_bytes;
+    let (parts, body) = request.into_parts();
+    let bytes = match axum::body::to_bytes(body, limit).await {
+        Ok(bytes) => bytes,
+        Err(_) => {
+            return ApiError::new(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "too_large",
+                format!("push exceeds the {limit} byte limit"),
+            )
+            .into_response();
+        }
+    };
+    let request = Request::from_parts(parts, axum::body::Body::from(bytes));
+    next.run(request).await
 }
 
 /// API version report (M6 slice 2, OQ-17, design §3). `api_version` is
