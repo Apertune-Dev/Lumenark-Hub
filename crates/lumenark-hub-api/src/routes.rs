@@ -949,10 +949,9 @@ async fn moderate_contribution(
 // collaborators, display names.
 // ---------------------------------------------------------------------------
 
-/// Default collaboration file cache TTL: 1 day (OQ-8, ADR-011).
-fn default_file_cache_ttl() -> i32 {
-    86400
-}
+/// Legacy column default for the deprecated file_cache_ttl_seconds column
+/// (H8): the API ignores the field; new projects keep the column default.
+const LEGACY_FILE_CACHE_TTL_DEFAULT: i32 = 86400;
 
 #[derive(Deserialize)]
 pub struct ProjectCreateRequest {
@@ -960,9 +959,15 @@ pub struct ProjectCreateRequest {
     /// OQ-1: original-file sync is opt-in per project, default off.
     #[serde(default)]
     original_sync_enabled: bool,
-    /// OQ-8: per-project cache TTL, default 1 day.
-    #[serde(default = "default_file_cache_ttl")]
-    file_cache_ttl_seconds: i32,
+    /// Deprecated (desktop-client-support slice 4, H8): still accepted in
+    /// requests but ignored — received files are never deleted
+    /// automatically; responses always return null for this field.
+    #[serde(default)]
+    file_cache_ttl_seconds: Option<i32>,
+    /// H8: opt-in propagation of photo file deletion to other members'
+    /// computers; default false, owner-only to change.
+    #[serde(default)]
+    propagate_file_deletion: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -971,7 +976,11 @@ pub struct ProjectResponse {
     owner_user_id: Uuid,
     name: String,
     original_sync_enabled: bool,
-    file_cache_ttl_seconds: i32,
+    /// Deprecated (H8): always null — the field is accepted in requests
+    /// but ignored.
+    file_cache_ttl_seconds: Option<i32>,
+    /// H8: whether accepted photo tombstones stamp delete_files.
+    propagate_file_deletion: bool,
     created_at: DateTime<Utc>,
     /// The caller's effective role (desktop-client-support slice 3, H3):
     /// "owner" for the owning user, otherwise their membership role
@@ -1001,7 +1010,10 @@ pub struct ProjectDetailResponse {
 pub struct ProjectPatchRequest {
     name: Option<String>,
     original_sync_enabled: Option<bool>,
+    /// Deprecated (H8): accepted but ignored; always returned as null.
     file_cache_ttl_seconds: Option<i32>,
+    /// H8: opt-in propagation of photo file deletion; owner-only.
+    propagate_file_deletion: Option<bool>,
 }
 
 #[derive(Deserialize)]
@@ -1060,7 +1072,9 @@ fn project_response(row: &db::ProjectRow, role: &str) -> ProjectResponse {
         owner_user_id: row.owner_user_id,
         name: row.name.clone(),
         original_sync_enabled: row.original_sync_enabled,
-        file_cache_ttl_seconds: row.file_cache_ttl_seconds,
+        // H8: deprecated field — always returned as null.
+        file_cache_ttl_seconds: None,
+        propagate_file_deletion: row.propagate_file_deletion,
         created_at: row.created_at,
         role: role.to_string(),
     }
@@ -1101,30 +1115,41 @@ fn validate_project_name(name: &str) -> Result<&str, ApiError> {
     Ok(name)
 }
 
-fn validate_cache_ttl(ttl: i32) -> Result<i32, ApiError> {
-    if !(60..=2_592_000).contains(&ttl) {
-        return Err(ApiError::bad_request(
-            "file_cache_ttl_seconds must be 60-2592000 (1 minute to 30 days)",
-        ));
-    }
-    Ok(ttl)
+/// H8: former members (removed, left, or members of a deleted project) get
+/// 403 `membership_ended` — the only answer that tells a client its access
+/// has ended. Strangers keep 404 so a project's existence does not leak.
+fn membership_ended() -> ApiError {
+    ApiError::new(
+        StatusCode::FORBIDDEN,
+        "membership_ended",
+        "project membership has ended",
+    )
 }
 
 /// Load a project only if the authenticated key is a member; non-members,
 /// removed collaborators, and missing projects are indistinguishable (404,
-/// no existence leak — the shares convention, M4 design §2).
+/// no existence leak — the shares convention, M4 design §2). Former members
+/// get 403 `membership_ended` instead (desktop-client-support slice 4, H8).
 async fn member_project(
     conn: &mut PgConnection,
     key_id: Uuid,
     project_id: Uuid,
 ) -> Result<db::ProjectRow, ApiError> {
-    match db::find_project(conn, project_id).await? {
-        Some(project)
-            if project.deleted_at.is_none()
-                && db::is_project_member(conn, project_id, key_id).await? =>
+    let Some(project) = db::find_project(conn, project_id).await? else {
+        return Err(not_found("project"));
+    };
+    match db::membership_state(conn, project_id, key_id).await? {
+        db::MembershipState::Owner | db::MembershipState::Member
+            if project.deleted_at.is_none() =>
         {
             Ok(project)
         }
+        // H8: a former member (removed, left) or a member of a deleted
+        // project learns its access has ended; only this answer may
+        // authorize the client to delete received files.
+        db::MembershipState::Ended | db::MembershipState::Member => Err(membership_ended()),
+        // Owner of a deleted project and strangers keep 404 (unchanged;
+        // no existence leak).
         _ => Err(not_found("project")),
     }
 }
@@ -1136,13 +1161,14 @@ async fn owned_project(
     key_id: Uuid,
     project_id: Uuid,
 ) -> Result<db::ProjectRow, ApiError> {
-    match db::find_project(conn, project_id).await? {
-        Some(project)
-            if project.deleted_at.is_none()
-                && db::is_project_owner(conn, project_id, key_id).await? =>
-        {
-            Ok(project)
-        }
+    let Some(project) = db::find_project(conn, project_id).await? else {
+        return Err(not_found("project"));
+    };
+    match db::membership_state(conn, project_id, key_id).await? {
+        db::MembershipState::Owner if project.deleted_at.is_none() => Ok(project),
+        // H8: former members learn their access has ended even on
+        // owner-only routes; strangers keep 404.
+        db::MembershipState::Ended => Err(membership_ended()),
         _ => Err(not_found("project")),
     }
 }
@@ -1155,12 +1181,20 @@ async fn create_project(
     Json(req): Json<ProjectCreateRequest>,
 ) -> Result<(StatusCode, Json<ProjectResponse>), ApiError> {
     let name = validate_project_name(&req.name)?;
-    let ttl = validate_cache_ttl(req.file_cache_ttl_seconds)?;
+    // H8: file_cache_ttl_seconds is deprecated — accepted but ignored.
+    let _deprecated_ttl = req.file_cache_ttl_seconds;
     let mut conn = state.pool.acquire().await?;
     // Hub owner only (desktop-client-support slice 2, H1).
     let key = require_hub_owner(&mut conn, key_id).await?;
-    let id =
-        db::create_project(&mut conn, key.user_id, name, req.original_sync_enabled, ttl).await?;
+    let id = db::create_project(
+        &mut conn,
+        key.user_id,
+        name,
+        req.original_sync_enabled,
+        LEGACY_FILE_CACHE_TTL_DEFAULT,
+        req.propagate_file_deletion.unwrap_or(false),
+    )
+    .await?;
     db::record_audit(&mut conn, Some(key_id), "project.create", Some(id)).await?;
     let row = db::find_project(&mut conn, id)
         .await?
@@ -1218,21 +1252,46 @@ async fn patch_project(
     if req.name.is_none()
         && req.original_sync_enabled.is_none()
         && req.file_cache_ttl_seconds.is_none()
+        && req.propagate_file_deletion.is_none()
     {
         return Err(ApiError::bad_request(
-            "at least one of name, original_sync_enabled, or file_cache_ttl_seconds is required",
+            "at least one of name, original_sync_enabled, file_cache_ttl_seconds, or \
+             propagate_file_deletion is required",
         ));
     }
     let name = match &req.name {
         Some(name) => Some(validate_project_name(name)?),
         None => None,
     };
-    let ttl = match req.file_cache_ttl_seconds {
-        Some(ttl) => Some(validate_cache_ttl(ttl)?),
-        None => None,
-    };
-    db::update_project(&mut conn, project_id, name, req.original_sync_enabled, ttl).await?;
-    db::record_audit(&mut conn, Some(key_id), "project.update", Some(project_id)).await?;
+    // H8: file_cache_ttl_seconds is deprecated — accepted but ignored
+    // (a PATCH carrying only it is an accepted no-op).
+    let _deprecated_ttl = req.file_cache_ttl_seconds;
+    db::update_project(
+        &mut conn,
+        project_id,
+        name,
+        req.original_sync_enabled,
+        None,
+        req.propagate_file_deletion,
+    )
+    .await?;
+    // H8: propagate_file_deletion changes are audit-logged with details.
+    if let Some(propagate) = req.propagate_file_deletion {
+        let details = serde_json::json!({
+            "project_id": project_id,
+            "propagate_file_deletion": propagate,
+        });
+        db::record_audit_with_details(
+            &mut conn,
+            Some(key_id),
+            "project.update",
+            Some(project_id),
+            &details,
+        )
+        .await?;
+    } else {
+        db::record_audit(&mut conn, Some(key_id), "project.update", Some(project_id)).await?;
+    }
     let row = db::find_project(&mut conn, project_id)
         .await?
         .ok_or_else(|| ApiError::internal("project vanished after update"))?;
@@ -1271,6 +1330,7 @@ async fn delete_project(
         payload: empty_object(),
         tombstone: true,
         resolution: None,
+        delete_files: false,
     };
     db::insert_project_change(&mut tx, &tombstone).await?;
     db::remove_all_collaborators(&mut tx, project_id).await?;
@@ -1653,6 +1713,10 @@ pub struct ChangeRecordResponse {
     /// M5 resolution marker (OQ-12): null for ordinary changes,
     /// "overwrite" for resolution change records.
     resolution: Option<String>,
+    /// H8: Hub-stamped on accepted photo tombstones from the project's
+    /// propagate_file_deletion value at accept time; false for all other
+    /// changes. Client-sent values are ignored.
+    delete_files: bool,
 }
 
 #[derive(Serialize)]
@@ -1702,6 +1766,7 @@ fn change_response(row: &db::ProjectChangeRow) -> ChangeRecordResponse {
         payload: row.payload.clone(),
         tombstone: row.tombstone,
         resolution: row.resolution.clone(),
+        delete_files: row.delete_files,
     }
 }
 
@@ -1770,6 +1835,7 @@ fn new_project_change(
     author_key_id: Uuid,
     author_display_name: &str,
     resolution: Option<String>,
+    delete_files: bool,
 ) -> db::NewProjectChange {
     db::NewProjectChange {
         id: c.id,
@@ -1785,6 +1851,7 @@ fn new_project_change(
         payload: c.payload.clone(),
         tombstone: c.tombstone,
         resolution,
+        delete_files,
     }
 }
 
@@ -1800,6 +1867,7 @@ async fn plan_push_change(
     author_display_name: &str,
     c: &PushChange,
     caller_role: Option<MemberRole>,
+    propagate_file_deletion: bool,
 ) -> Result<PushPlan, ApiError> {
     if let Err(message) = validate_push_change(c) {
         return Ok(PushPlan::Invalid(c.id, message));
@@ -1812,6 +1880,11 @@ async fn plan_push_change(
             return Ok(PushPlan::Forbidden(c.id));
         }
     }
+    // H8: the Hub stamps accepted photo tombstones with delete_files from
+    // the project's propagate_file_deletion value at this moment; any
+    // client-sent value is ignored (PushChange has no such field). All
+    // other record types keep false.
+    let delete_files = propagate_file_deletion && c.record_type == "photo" && c.tombstone;
     // Idempotent push: a change id that already exists is a retry.
     if db::find_project_change_by_id(conn, c.id).await?.is_some() {
         return Ok(PushPlan::Duplicate(c.id));
@@ -1836,6 +1909,7 @@ async fn plan_push_change(
                     author_key_id,
                     author_display_name,
                     Some("overwrite".to_string()),
+                    delete_files,
                 ),
                 server,
             });
@@ -1853,6 +1927,7 @@ async fn plan_push_change(
         author_key_id,
         author_display_name,
         None,
+        delete_files,
     )))
 }
 
@@ -1912,6 +1987,7 @@ async fn push_changes(
                 &display_name,
                 c,
                 caller_role,
+                project.propagate_file_deletion,
             )
             .await?,
         );

@@ -201,6 +201,7 @@ async fn m4_collaboration_journey(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
     // Guest loses access immediately; their synced changes remain attributed.
+    // H8 (slice 4): the removed member gets 403 membership_ended.
     let c4 = change_json(Uuid::new_v4(), record, Some("caption"), 3);
     let response = guest
         .authed(
@@ -209,7 +210,11 @@ async fn m4_collaboration_journey(pool: PgPool) {
             &serde_json::json!({"base_cursor": guest_cursor, "changes": [c4]}).to_string(),
         )
         .await;
-    assert_eq!(response.status(), StatusCode::NOT_FOUND);
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
+    assert_eq!(
+        body_json(response).await["error"]["code"].as_str().unwrap(),
+        "membership_ended"
+    );
     let pulled = pull(&owner, project, 0).await;
     let authors: Vec<&str> = pulled["changes"]
         .as_array()

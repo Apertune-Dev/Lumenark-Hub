@@ -56,6 +56,7 @@ fn change(
         payload: serde_json::json!({"value": "x"}),
         tombstone: false,
         resolution: None,
+        delete_files: false,
     }
 }
 
@@ -65,7 +66,7 @@ async fn project_crud_settings_and_soft_delete(pool: PgPool) {
     let (owner_user, owner_key, other_user, other_key) = setup_users(&mut conn).await;
 
     // Defaults per design: original sync off, cache TTL 1 day.
-    let project = create_project(&mut conn, owner_user, "Trip", false, 86400)
+    let project = create_project(&mut conn, owner_user, "Trip", false, 86400, false)
         .await
         .unwrap();
     let found = find_project(&mut conn, project).await.unwrap().unwrap();
@@ -91,7 +92,7 @@ async fn project_crud_settings_and_soft_delete(pool: PgPool) {
 
     // Partial settings update keeps other fields.
     assert!(
-        update_project(&mut conn, project, None, Some(true), None)
+        update_project(&mut conn, project, None, Some(true), None, None)
             .await
             .unwrap()
     );
@@ -100,7 +101,7 @@ async fn project_crud_settings_and_soft_delete(pool: PgPool) {
     assert_eq!(updated.file_cache_ttl_seconds, 86400);
     assert_eq!(updated.name, "Trip");
     assert!(
-        update_project(&mut conn, project, Some("Alps"), None, Some(3600))
+        update_project(&mut conn, project, Some("Alps"), None, Some(3600), None)
             .await
             .unwrap()
     );
@@ -158,7 +159,7 @@ async fn project_crud_settings_and_soft_delete(pool: PgPool) {
 async fn collaborator_add_list_remove(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let (owner_user, owner_key, other_user, other_key) = setup_users(&mut conn).await;
-    let project = create_project(&mut conn, owner_user, "P", false, 86400)
+    let project = create_project(&mut conn, owner_user, "P", false, 86400, false)
         .await
         .unwrap();
     set_user_display_name(&mut conn, other_user, "Bo")
@@ -248,7 +249,7 @@ async fn collaborator_add_list_remove(pool: PgPool) {
 async fn invite_code_single_use_expiry_and_attempt_limit(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let (owner_user, owner_key, _other_user, other_key) = setup_users(&mut conn).await;
-    let project = create_project(&mut conn, owner_user, "P", false, 86400)
+    let project = create_project(&mut conn, owner_user, "P", false, 86400, false)
         .await
         .unwrap();
 
@@ -331,7 +332,7 @@ async fn invite_code_single_use_expiry_and_attempt_limit(pool: PgPool) {
 async fn change_log_dedup_and_cursor_pagination(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let (owner_user, owner_key, _other_user, _other_key) = setup_users(&mut conn).await;
-    let project = create_project(&mut conn, owner_user, "P", false, 86400)
+    let project = create_project(&mut conn, owner_user, "P", false, 86400, false)
         .await
         .unwrap();
     let record = Uuid::new_v4();
@@ -408,7 +409,7 @@ async fn change_log_dedup_and_cursor_pagination(pool: PgPool) {
 async fn conflict_lookup_semantics(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let (owner_user, owner_key, _other_user, other_key) = setup_users(&mut conn).await;
-    let project = create_project(&mut conn, owner_user, "P", false, 86400)
+    let project = create_project(&mut conn, owner_user, "P", false, 86400, false)
         .await
         .unwrap();
     let record = Uuid::new_v4();
@@ -503,7 +504,7 @@ async fn conflict_lookup_semantics(pool: PgPool) {
 async fn file_request_status_transitions(pool: PgPool) {
     let mut conn = pool.acquire().await.unwrap();
     let (owner_user, owner_key, _other_user, other_key) = setup_users(&mut conn).await;
-    let project = create_project(&mut conn, owner_user, "P", false, 86400)
+    let project = create_project(&mut conn, owner_user, "P", false, 86400, false)
         .await
         .unwrap();
     let record = Uuid::new_v4();

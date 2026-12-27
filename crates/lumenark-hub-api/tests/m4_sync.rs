@@ -324,12 +324,16 @@ async fn removed_collaborator_and_foreign_sync_rejected(pool: PgPool) {
     assert_eq!(response.status(), StatusCode::NO_CONTENT);
 
     let c2 = change_json(Uuid::new_v4(), Uuid::new_v4(), Some("rating"), 1);
+    // H8 (slice 4): the removed collaborator gets 403 membership_ended.
+    let response = push(&guest, project, 0, &[c2]).await;
+    assert_eq!(response.status(), StatusCode::FORBIDDEN);
     assert_eq!(
-        push(&guest, project, 0, &[c2]).await.status(),
-        StatusCode::NOT_FOUND
+        body_json(response).await["error"]["code"].as_str().unwrap(),
+        "membership_ended"
     );
-    let (status, _json) = pull(&guest, project, 0).await;
-    assert_eq!(status, StatusCode::NOT_FOUND);
+    let (status, json) = pull(&guest, project, 0).await;
+    assert_eq!(status, StatusCode::FORBIDDEN);
+    assert_eq!(json["error"]["code"].as_str().unwrap(), "membership_ended");
 
     // The removed collaborator's earlier change remains, attributed.
     let (_status, json) = pull(&owner, project, 0).await;
