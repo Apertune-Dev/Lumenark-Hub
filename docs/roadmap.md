@@ -15,7 +15,10 @@ and archived — overwrite resolutions via a push marker, outcome reports for th
 non-storing outcomes, stateless conflict state with audit-logged detections and
 resolutions, a resolution marker column, and a project-scoped audit view; its design
 questions (OQ-9…OQ-13) were decided on 2026-12-27. The confirmation dialog UX itself
-remains Lumenark-app scope.
+remains Lumenark-app scope. M6 (packaging & docs) is proposed — see the
+[milestone table](#milestones) and the
+[change proposal](../openspec/changes/m6-packaging-docs/proposal.md); its design
+questions (OQ-14…OQ-18) were decided on 2026-12-27.
 
 ## Milestones
 
@@ -27,7 +30,7 @@ remains Lumenark-app scope.
 | M3.5: Bearer API key auth | Replace ed25519-v1 request signing with client-generated bearer API keys (ADR-012): auth middleware, enrollment/pairing/recovery request shapes, hash-only key storage, CLI, all signed-request tests, `docs/api.md` auth section | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m3-5-bearer-auth/proposal.md) |
 | M4: Collaboration & sync | Project sharing with specific users, change log with deterministic ordering, sync cursors, push/pull with idempotent push, baseline snapshot sync, offline-first local writes, change propagation between Lumenark apps, collaborator removal, field-level conflict detection, collaboration file cache TTL (default 1 day) with on-demand re-fetch, photo deletion notices that clean up local edits without deleting remote files, Hub store-and-forward file requests (ADR-011) | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m4-collaboration-sync/proposal.md) |
 | M5: Conflict resolution | Conflict detection, user confirmation dialog (overwrite server / stay out of sync / load from server, one or all), resolution propagation as change records, audit logging, re-presentation of deferred conflicts | ✅ Done — [archived change](../openspec/changes/archive/2026-12-27-m5-conflict-resolution/proposal.md) |
-| M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📋 Planned |
+| M6: Packaging & docs | podman image + compose/Quadlet setup, bare-metal installers and service units, TLS/reverse-proxy guides, backup/restore docs, API versioning policy, `NOTICE` generation | 📝 Proposal in review — [change](../openspec/changes/m6-packaging-docs/proposal.md) |
 
 Milestones M1–M3 deliver the web gallery and sharing requirements (WEB, SHARE, ID);
 M4–M5 deliver collaboration and sync (COLLAB, SYNC); M6 delivers platform and packaging
@@ -40,7 +43,8 @@ affected milestone starts:
 
 None currently — OQ-1 and OQ-8 were decided on 2026-12-27 (recorded in
 [`requirements.md`](requirements.md) §7) and unblocked M4; OQ-9…OQ-13 were decided on
-2026-12-27 with the M5 proposal and unblock M5.
+2026-12-27 with the M5 proposal and unblocked M5; OQ-14…OQ-18 were decided on
+2026-12-27 with the M6 proposal and unblock M6.
 
 Decided since the initial draft (recorded as ADRs): guest contributions are per-author
 annotations synced to the owner (ADR-007); shares are live views of their source
@@ -60,7 +64,13 @@ proposal: OQ-9 — overwrite resolutions reach the Hub as a marker on re-push; O
 non-storing outcomes are reported via a lightweight audit endpoint; OQ-11 — conflict
 state stays stateless with audit-logged detections and resolutions; OQ-12 — resolution
 change records carry a nullable `resolution` column; OQ-13 — stay-out-of-sync
-deferrals remain client-local.
+deferrals remain client-local. Decided 2026-12-27 with the M6 proposal: OQ-14 — TLS
+is enforced by refusing non-localhost plain-HTTP peers (426) with same-host reverse
+proxies allowed; OQ-15 — the container uses a multi-stage build with a Fedora
+runtime base (debian fallback documented); OQ-16 — bare-metal installs ship as
+.deb/.rpm packages built by repo scripts; OQ-17 — the Hub reports its API version via
+a public `/api/v1/version` endpoint plus a versioning policy doc; OQ-18 — M6 includes
+the rendition body-limit fix and the `auth_nonces` drop.
 
 ## Known gaps
 
