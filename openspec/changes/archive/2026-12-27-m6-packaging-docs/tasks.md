@@ -53,18 +53,18 @@ recorded in each PR.
 
 ## Slice 5 — Packages + finale (OQ-16)
 
-- [ ] `packaging/debian/` (control, postinst, systemd unit, hub.env example) +
+- [x] `packaging/debian/` (control, postinst, systemd unit, hub.env example) +
   `packaging/rpm/lumenark-hub.spec` (design §6)
-- [ ] `scripts/build-packages.sh` producing .deb (dpkg-deb) and .rpm (rpmbuild) from
+- [x] `scripts/build-packages.sh` producing .deb (dpkg-deb) and .rpm (rpmbuild) from
   the release binary + NOTICE + unit + env example
-- [ ] Verification: run the script locally where dpkg-deb/rpmbuild exist; inspect
+- [x] Verification: run the script locally where dpkg-deb/rpmbuild exist; inspect
   contents (`dpkg-deb -c` / `rpm -qpl`) — recorded in the PR
-- [ ] `docs/deployment.md` bare-metal section: required components + install commands
+- [x] `docs/deployment.md` bare-metal section: required components + install commands
   for both package formats
-- [ ] Finale: archive the change
+- [x] Finale: archive the change
   (`git mv openspec/changes/m6-packaging-docs openspec/changes/archive/<date>-m6-packaging-docs/`
   + update links), roadmap M6 row → Done, status paragraph updated
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Deferred (explicitly not M6)
 

@@ -1,0 +1,31 @@
+[Unit]
+Description=Lumenark Hub (photo collaboration server)
+Documentation=https://github.com/Apertune-Dev/Lumenark-Hub
+After=network-online.target postgresql.service
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=hub
+Group=hub
+EnvironmentFile=/etc/lumenark-hub/hub.env
+ExecStart=/usr/lib/lumenark-hub/hub
+# State directory (renditions/, relay/) — created by the package and
+# owned by the hub user; systemd grants it write access under
+# ProtectSystem=strict automatically.
+StateDirectory=lumenark-hub
+# Hardening (platform spec): dedicated non-root user, no privilege
+# escalation, read-only system paths, private /tmp.
+NoNewPrivileges=true
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+ProtectKernelTunables=true
+ProtectKernelModules=true
+ProtectControlGroups=true
+RestrictAddressFamilies=AF_INET AF_INET6 AF_UNIX
+RestrictNamespaces=true
+LockPersonality=true
+
+[Install]
+WantedBy=multi-user.target

@@ -1,0 +1,16 @@
+Package: lumenark-hub
+Version: 0.1.0
+Section: net
+Priority: optional
+Architecture: amd64
+Depends: postgresql (>= 16), systemd
+Maintainer: Apertune Dev <https://github.com/Apertune-Dev/Lumenark-Hub>
+Homepage: https://github.com/Apertune-Dev/Lumenark-Hub
+Description: Lumenark Hub — self-hosted photo collaboration server
+ Web gallery, share links with permission tiers, guest contributions,
+ and collaborative project sync for Lumenark clients. Apache-2.0.
+ .
+ After install: edit /etc/lumenark-hub/hub.env, then run
+   sudo systemctl enable --now lumenark-hub
+ See docs/deployment.md in the source repository for TLS termination
+ (Caddy/nginx) and backup/restore procedures.
