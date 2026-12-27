@@ -31,6 +31,7 @@ with the lockfile or the docs check fails.
 | rand | 0.10.5 | MIT OR Apache-2.0 | Dual-licensed. Secure random bytes for pairing/recovery codes (`rand::fill`). |
 | tower | 0.5.3 | MIT | Dev-dependency only: HTTP tests via `tower::ServiceExt::oneshot` (api crate). |
 | maud | 0.28.0 | MIT OR Apache-2.0 | Compile-time HTML templates for the gallery (ADR-009, M2 slice 3); license verified 2026-12-27 against the published `.crate` manifest. Brings `maud_macros` 0.28.0 (MIT OR Apache-2.0, manifest-verified) and `itoa` (already present transitively via serde_json); optional web-framework integrations not enabled. |
+| tokio-stream | 0.1.19 | MIT | Stream adapters (`ReceiverStream`, `StreamExt`) for the change-notifications SSE channel. Already in the resolved graph transitively via sqlx — declaring it direct changes nothing about what is distributed. License verified 2026-12-27 via the crates.io API. |
 
 ## Removed
 

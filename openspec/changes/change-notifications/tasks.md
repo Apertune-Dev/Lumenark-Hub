@@ -7,18 +7,18 @@ branches, merged in order. No implementation before this change is approved and 
 
 ## Slice 1 — Events endpoint (design §2–§5)
 
-- [ ] `GET /api/v1/events` SSE stream: bearer auth via the existing middleware,
+- [x] `GET /api/v1/events` SSE stream: bearer auth via the existing middleware,
       multiplexed per API key, membership-filtered hints (collaborators only, checked
       at send time)
-- [ ] On-connect `head` event per joined project (current log head seq)
-- [ ] `changes` hint broadcast on change-log append (push path and any other writer)
-- [ ] Heartbeat comments (~15–25 s); per-key concurrent stream cap (default 4, env
+- [x] On-connect `head` event per joined project (current log head seq)
+- [x] `changes` hint broadcast on change-log append (push path and any other writer)
+- [x] Heartbeat comments (~15–25 s); per-key concurrent stream cap (default 4, env
       configurable) with 429 beyond the cap; stream exempt from the per-minute request
       limiter
-- [ ] Audit entries `events.connect` / `events.disconnect`
-- [ ] Tests per design §7 (collaborator vs non-collaborator, head seq, heartbeat, cap,
+- [x] Audit entries `events.connect` / `events.disconnect`
+- [x] Tests per design §7 (collaborator vs non-collaborator, head seq, heartbeat, cap,
       revocation/removal, pull tests unchanged)
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 2 — Docs + live smoke
 

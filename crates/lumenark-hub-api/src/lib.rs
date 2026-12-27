@@ -4,6 +4,7 @@
 
 pub mod auth;
 pub mod error;
+pub mod events;
 pub mod gallery;
 pub mod maintenance;
 pub mod routes;
@@ -11,7 +12,9 @@ pub mod routes;
 use governor::DefaultKeyedRateLimiter;
 use lumenark_hub_storage::RenditionStore;
 use sqlx::PgPool;
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::sync::{Arc, Mutex};
+use std::time::Duration;
 
 /// Default per-IP+token limit for guest contribution routes (M2 design §8).
 pub const DEFAULT_CONTRIBUTION_LIMIT_PER_MIN: u32 = 30;
@@ -23,6 +26,21 @@ pub const DEFAULT_MAX_FILE_RELAY_BYTES: usize = 512 * 1024 * 1024;
 /// Default stale file-request TTL for housekeeping: 7 days (M4 design §4).
 /// Override with `HUB_FILE_REQUEST_TTL_SECONDS`.
 pub const DEFAULT_FILE_REQUEST_TTL_SECONDS: i64 = 7 * 24 * 60 * 60;
+
+/// Default cap on concurrent change-notification streams per API key
+/// (change-notifications design §4). Override with
+/// `HUB_MAX_EVENT_STREAMS_PER_KEY`.
+pub const DEFAULT_MAX_EVENT_STREAMS_PER_KEY: usize = 4;
+
+/// Default heartbeat interval for notification streams (design §5):
+/// comment lines that keep proxies and NAT state tables from dropping
+/// idle connections.
+pub const DEFAULT_EVENT_HEARTBEAT: Duration = Duration::from_secs(20);
+
+/// Ring-buffer capacity of the in-process change-hint broadcast channel.
+/// Lagging receivers miss hints (best-effort by spec); the next pull
+/// recovers everything.
+pub const EVENT_BROADCAST_CAPACITY: usize = 256;
 
 /// Shared application state for handlers and middleware.
 #[derive(Clone)]
@@ -51,6 +69,16 @@ pub struct AppState {
     /// requests from non-loopback peers are refused with 426
     /// `tls_required`. Default on; `HUB_REQUIRE_TLS=0` disables.
     pub require_tls: bool,
+    /// Change-notification broadcast sender (change-notifications design
+    /// §4): push paths publish hints here; stream tasks subscribe.
+    pub events_tx: tokio::sync::broadcast::Sender<events::ChangeHint>,
+    /// Open notification streams per API key (stream cap accounting).
+    pub event_stream_counts: Arc<Mutex<HashMap<uuid::Uuid, usize>>>,
+    /// Concurrent notification streams allowed per API key
+    /// (`HUB_MAX_EVENT_STREAMS_PER_KEY`).
+    pub max_event_streams_per_key: usize,
+    /// Heartbeat interval for notification streams (tests override).
+    pub event_heartbeat: Duration,
 }
 
 impl AppState {
@@ -78,6 +106,10 @@ impl AppState {
             max_file_relay_bytes: DEFAULT_MAX_FILE_RELAY_BYTES,
             file_request_ttl_seconds: DEFAULT_FILE_REQUEST_TTL_SECONDS,
             require_tls: true,
+            events_tx: tokio::sync::broadcast::channel(EVENT_BROADCAST_CAPACITY).0,
+            event_stream_counts: Arc::new(Mutex::new(HashMap::new())),
+            max_event_streams_per_key: DEFAULT_MAX_EVENT_STREAMS_PER_KEY,
+            event_heartbeat: DEFAULT_EVENT_HEARTBEAT,
         }
     }
 
@@ -113,6 +145,19 @@ impl AppState {
     /// Override TLS peer enforcement (tests and `HUB_REQUIRE_TLS`).
     pub fn with_require_tls(mut self, on: bool) -> Self {
         self.require_tls = on;
+        self
+    }
+
+    /// Override the concurrent notification stream cap per API key (tests
+    /// and `HUB_MAX_EVENT_STREAMS_PER_KEY`).
+    pub fn with_max_event_streams_per_key(mut self, cap: usize) -> Self {
+        self.max_event_streams_per_key = cap.max(1);
+        self
+    }
+
+    /// Override the notification stream heartbeat interval (tests).
+    pub fn with_event_heartbeat(mut self, every: Duration) -> Self {
+        self.event_heartbeat = every.max(Duration::from_millis(1));
         self
     }
 }

@@ -148,6 +148,22 @@ impl TestClient {
         Self::enroll_with(state).await
     }
 
+    /// Build a client and also return a clone of its AppState, with a fast
+    /// event-stream heartbeat (change-notifications tests drive the stream
+    /// task directly).
+    pub async fn with_app_state(pool: PgPool) -> (Self, String, AppState) {
+        let state = AppState::new(
+            pool,
+            1000,
+            Arc::new(MemoryStore::default()),
+            10 * 1024 * 1024,
+        )
+        .with_event_heartbeat(std::time::Duration::from_millis(50));
+        let state_clone = state.clone();
+        let (client, code) = Self::enroll_with(state).await;
+        (client, code, state_clone)
+    }
+
     async fn enroll_with(state: AppState) -> (Self, String) {
         let app = router(state);
         let api_key = generate_api_key();

@@ -23,6 +23,8 @@ uuid.workspace = true
 chrono.workspace = true
 rand.workspace = true
 maud.workspace = true
+tokio.workspace = true
+tokio-stream.workspace = true
 
 [dev-dependencies]
 tower.workspace = true
