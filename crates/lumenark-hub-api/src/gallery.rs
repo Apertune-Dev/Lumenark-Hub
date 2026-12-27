@@ -733,7 +733,11 @@ fn contribution_forms(ctx: &GalleryShare, photo_id: Uuid) -> MaudHtml {
                 label for="comment-name" { "Your name" }
                 input id="comment-name" name="author_name" type="text" maxlength="80" required;
                 label for="comment-body" { "Comment" }
-                textarea id="comment-body" name="body" maxlength="2000" required;
+                // NB: maud renders a trailing `;` as a void element (no
+                // closing tag) — `textarea` is not void in HTML, so the box
+                // must use an explicit (empty) block or the browser swallows
+                // the submit button as text inside the textarea.
+                textarea id="comment-body" name="body" maxlength="2000" required {}
                 button type="submit" { "Post comment" }
             }
         }
