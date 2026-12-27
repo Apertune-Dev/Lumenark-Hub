@@ -2,7 +2,7 @@
 
 [![CI](https://github.com/Apertune-Dev/Lumenark-Hub/actions/workflows/docs-check.yml/badge.svg)](https://github.com/Apertune-Dev/Lumenark-Hub/actions/workflows/docs-check.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue.svg)](LICENSE)
-[![Status](https://img.shields.io/badge/status-M1–M6%20complete-brightgreen.svg)](docs/roadmap.md)
+[![Status](https://img.shields.io/badge/status-M1–M7%20complete-brightgreen.svg)](docs/roadmap.md)
 
 **Self-hosted companion server for [Lumenark](https://github.com/Apertune-Dev/Lumenark)** —
 web galleries, permission-based share links, and offline-first collaboration sync between
@@ -10,8 +10,9 @@ Lumenark applications.
 
 > **Status:** the Hub roadmap is **complete** — M1 (core server & identity), M2 (web
 > gallery), M3 (sharing), M3.5 (bearer API key auth), M4 (collaboration & sync),
-> M5 (conflict resolution), and M6 (packaging & docs) are implemented, tested, and
-> archived. Remaining work is Lumenark desktop-app scope (sync client, dialogs), tracked
+> M5 (conflict resolution), M6 (packaging & docs), and M7 (change notifications:
+> server-sent SSE hints so clients pull immediately on edits) are implemented, tested,
+> and archived. Remaining work is Lumenark desktop-app scope (sync client, dialogs), tracked
 > in the Lumenark repository. See [docs/roadmap.md](docs/roadmap.md).
 
 ## Highlights
