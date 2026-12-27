@@ -701,3 +701,88 @@ pub async fn list_comments(
     .fetch_all(conn)
     .await
 }
+
+/// Insert a guest comment; returns its id (M2 design §6).
+pub async fn add_comment(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    body: &str,
+) -> Result<Uuid, sqlx::Error> {
+    sqlx::query_scalar::<_, Uuid>(
+        "INSERT INTO comments (share_id, photo_id, author_name, body)
+         VALUES ($1, $2, $3, $4) RETURNING id",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(body)
+    .fetch_one(conn)
+    .await
+}
+
+/// A guest rating after insert/update.
+#[derive(Debug, FromRow)]
+pub struct RatingRow {
+    pub value: i32,
+    pub revision: i32,
+}
+
+/// Insert or update a guest rating (per share+photo+author); the revision
+/// increments on every update (M2 design §6, ADR-007 per-author annotations).
+pub async fn upsert_rating(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    value: i32,
+) -> Result<RatingRow, sqlx::Error> {
+    sqlx::query_as::<_, RatingRow>(
+        "INSERT INTO ratings (share_id, photo_id, author_name, value)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (share_id, photo_id, author_name) DO UPDATE SET
+             value = EXCLUDED.value,
+             revision = ratings.revision + 1,
+             updated_at = now()
+         RETURNING value, revision",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(value)
+    .fetch_one(conn)
+    .await
+}
+
+/// A guest color tag after insert/update.
+#[derive(Debug, FromRow)]
+pub struct ColorTagRow {
+    pub color: String,
+    pub revision: i32,
+}
+
+/// Insert or update a guest color tag (per share+photo+author).
+pub async fn upsert_color_tag(
+    conn: &mut PgConnection,
+    share_id: Uuid,
+    photo_id: Uuid,
+    author_name: &str,
+    color: &str,
+) -> Result<ColorTagRow, sqlx::Error> {
+    sqlx::query_as::<_, ColorTagRow>(
+        "INSERT INTO color_tags (share_id, photo_id, author_name, color)
+         VALUES ($1, $2, $3, $4)
+         ON CONFLICT (share_id, photo_id, author_name) DO UPDATE SET
+             color = EXCLUDED.color,
+             revision = color_tags.revision + 1,
+             updated_at = now()
+         RETURNING color, revision",
+    )
+    .bind(share_id)
+    .bind(photo_id)
+    .bind(author_name)
+    .bind(color)
+    .fetch_one(conn)
+    .await
+}

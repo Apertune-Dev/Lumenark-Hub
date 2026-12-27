@@ -5,15 +5,21 @@
 
 use axum::Router;
 use axum::body::Body;
-use axum::extract::{Extension, OriginalUri, Path, Query, Request, State};
+use axum::extract::{
+    ConnectInfo, Extension, FromRequest, OriginalUri, Path, Query, Request, State,
+};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::middleware::Next;
 use axum::response::{Html, IntoResponse, Response};
-use axum::routing::get;
+use axum::routing::{get, post};
+use axum::{Form, Json};
 use chrono::Utc;
 use lumenark_hub_db as db;
 use maud::{DOCTYPE, Html as MaudHtml, html};
 use serde::Deserialize;
+use sqlx::PgConnection;
+use std::future::Future;
+use std::net::SocketAddr;
 use uuid::Uuid;
 
 use crate::AppState;
@@ -83,10 +89,21 @@ async fn resolve_share(state: &AppState, token: String) -> Result<GalleryShare, 
 }
 
 pub fn router(state: AppState) -> Router {
+    // Contribution routes get their own stricter limiter (IP + token)
+    // inside the sub-router, before the share middleware layers below.
+    let contributions = Router::new()
+        .route("/{token}/photos/{photo_id}/comments", post(add_comment))
+        .route("/{token}/photos/{photo_id}/ratings", post(add_rating))
+        .route("/{token}/photos/{photo_id}/color-tags", post(add_color_tag))
+        .layer(axum::middleware::from_fn_with_state(
+            state.clone(),
+            contribution_rate_limit,
+        ));
     Router::new()
         .route("/{token}", get(grid))
         .route("/{token}/photos/{photo_id}", get(detail))
         .route("/{token}/renditions/{file}", get(serve_rendition))
+        .merge(contributions)
         .layer(axum::middleware::from_fn_with_state(
             state.clone(),
             share_middleware,
@@ -392,6 +409,7 @@ fn detail_page(
                         }
                     }
                 }
+                (contribution_forms(ctx, photo.id))
             }
         },
     )
@@ -423,4 +441,242 @@ fn metadata_fields(metadata: &serde_json::Value) -> Vec<(String, String)> {
             (key.clone(), rendered)
         })
         .collect()
+}
+
+// ---------------------------------------------------------------------------
+// Guest contributions (M2 design §6): comments, ratings, color tags with
+// server-side tier enforcement and a display-name prompt.
+// ---------------------------------------------------------------------------
+
+/// Stricter rate limiting for guest contribution routes, keyed by client
+/// IP + share token (M2 design §8).
+pub async fn contribution_rate_limit(
+    State(state): State<AppState>,
+    request: Request,
+    next: Next,
+) -> Response {
+    let ip = request
+        .extensions()
+        .get::<ConnectInfo<SocketAddr>>()
+        .map(|ConnectInfo(addr)| addr.ip().to_string())
+        .unwrap_or_else(|| "unknown".to_string());
+    let path = request
+        .extensions()
+        .get::<OriginalUri>()
+        .map(|original| original.0.path().to_string())
+        .unwrap_or_else(|| request.uri().path().to_string());
+    let key = format!("{ip}:{}", token_from_path(&path));
+    match state.contribution_limiter.check_key(&key) {
+        Ok(_) => next.run(request).await,
+        Err(_) => ApiError::new(
+            StatusCode::TOO_MANY_REQUESTS,
+            "rate_limited",
+            "too many requests",
+        )
+        .into_response(),
+    }
+}
+
+/// Enforce the share's permission tier server-side on every contribution
+/// request — the UI gating is only a convenience (M2 design §6).
+fn require_tier(ctx: &GalleryShare, allowed: &[&str]) -> Result<(), ApiError> {
+    if allowed.contains(&ctx.share.tier.as_str()) {
+        Ok(())
+    } else {
+        Err(ApiError::new(
+            StatusCode::FORBIDDEN,
+            "forbidden",
+            format!("share tier '{}' does not allow this action", ctx.share.tier),
+        ))
+    }
+}
+
+/// Validate a guest display name (the "ask the name" prompt): 1-80 chars.
+fn valid_author_name(name: &str) -> Result<&str, ApiError> {
+    let trimmed = name.trim();
+    let len = trimmed.chars().count();
+    if len == 0 || len > 80 {
+        Err(ApiError::bad_request("author_name must be 1-80 characters"))
+    } else {
+        Ok(trimmed)
+    }
+}
+
+/// Verify the photo belongs to the share's collection (404 otherwise).
+async fn ensure_photo_in_share(
+    conn: &mut PgConnection,
+    ctx: &GalleryShare,
+    photo_id: Uuid,
+) -> Result<(), ApiError> {
+    db::find_photo(conn, photo_id)
+        .await?
+        .filter(|p| p.collection_id == ctx.share.collection_id)
+        .ok_or_else(|| not_found("photo"))?;
+    Ok(())
+}
+
+#[derive(Deserialize)]
+pub struct CommentRequest {
+    author_name: String,
+    body: String,
+}
+
+#[derive(Deserialize)]
+pub struct RatingRequest {
+    author_name: String,
+    value: i64,
+}
+
+#[derive(Deserialize)]
+pub struct ColorTagRequest {
+    author_name: String,
+    color: String,
+}
+
+/// Contribution payload extracted from either a JSON body (API clients) or
+/// a form-encoded body (the server-rendered browser forms, no JavaScript).
+struct ContributionPayload<T>(T);
+
+impl<T> FromRequest<AppState> for ContributionPayload<T>
+where
+    T: serde::de::DeserializeOwned,
+{
+    type Rejection = ApiError;
+
+    fn from_request(
+        req: Request,
+        state: &AppState,
+    ) -> impl Future<Output = Result<Self, Self::Rejection>> + Send {
+        let is_json = req
+            .headers()
+            .get(header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok())
+            .map(|value| value.starts_with("application/json"))
+            .unwrap_or(false);
+        async move {
+            if is_json {
+                Json::<T>::from_request(req, state)
+                    .await
+                    .map(|Json(value)| Self(value))
+                    .map_err(|_| ApiError::bad_request("invalid JSON body"))
+            } else {
+                Form::<T>::from_request(req, state)
+                    .await
+                    .map(|Form(value)| Self(value))
+                    .map_err(|_| ApiError::bad_request("invalid form body"))
+            }
+        }
+    }
+}
+
+async fn add_comment(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id)): Path<(String, Uuid)>,
+    ContributionPayload(req): ContributionPayload<CommentRequest>,
+) -> Result<(StatusCode, Json<serde_json::Value>), ApiError> {
+    require_tier(&ctx, &["comment", "comment+rate"])?;
+    let author = valid_author_name(&req.author_name)?;
+    let body = req.body.trim();
+    let body_len = body.chars().count();
+    if body_len == 0 || body_len > 2000 {
+        return Err(ApiError::bad_request("body must be 1-2000 characters"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let id = db::add_comment(&mut conn, ctx.share.id, photo_id, author, body).await?;
+    db::record_audit(&mut conn, None, "comment.add", Some(id)).await?;
+    Ok((StatusCode::CREATED, Json(serde_json::json!({ "id": id }))))
+}
+
+async fn add_rating(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id)): Path<(String, Uuid)>,
+    ContributionPayload(req): ContributionPayload<RatingRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_tier(&ctx, &["comment+rate"])?;
+    let author = valid_author_name(&req.author_name)?;
+    if !(1..=5).contains(&req.value) {
+        return Err(ApiError::bad_request("value must be 1-5"));
+    }
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let row =
+        db::upsert_rating(&mut conn, ctx.share.id, photo_id, author, req.value as i32).await?;
+    db::record_audit(&mut conn, None, "rating.set", Some(photo_id)).await?;
+    Ok(Json(serde_json::json!({
+        "value": row.value,
+        "revision": row.revision,
+    })))
+}
+
+async fn add_color_tag(
+    State(state): State<AppState>,
+    Extension(ctx): Extension<GalleryShare>,
+    Path((_, photo_id)): Path<(String, Uuid)>,
+    ContributionPayload(req): ContributionPayload<ColorTagRequest>,
+) -> Result<Json<serde_json::Value>, ApiError> {
+    require_tier(&ctx, &["comment+rate"])?;
+    let author = valid_author_name(&req.author_name)?;
+    let color = req.color.trim();
+    if !lumenark_hub_core::is_valid_color_tag(color) {
+        return Err(ApiError::bad_request(format!(
+            "color must be one of: {}",
+            lumenark_hub_core::COLOR_TAG_PALETTE.join(", ")
+        )));
+    }
+    let mut conn = state.pool.acquire().await?;
+    ensure_photo_in_share(&mut conn, &ctx, photo_id).await?;
+    let row = db::upsert_color_tag(&mut conn, ctx.share.id, photo_id, author, color).await?;
+    db::record_audit(&mut conn, None, "color_tag.set", Some(photo_id)).await?;
+    Ok(Json(serde_json::json!({
+        "color": row.color,
+        "revision": row.revision,
+    })))
+}
+
+/// Contribution forms for the detail page, gated by the share's tier. The
+/// forms ask for the guest's display name; the server re-validates
+/// everything and enforces the tier on every request (design §6).
+fn contribution_forms(ctx: &GalleryShare, photo_id: Uuid) -> MaudHtml {
+    let token = &ctx.token;
+    let tier = ctx.share.tier.as_str();
+    if tier == "read" {
+        return html! { p.muted { "This share is read-only." } };
+    }
+    html! {
+        @if tier == "comment" || tier == "comment+rate" {
+            form.contribution method="post" action=(format!("/s/{token}/photos/{photo_id}/comments")) {
+                h3 { "Add a comment" }
+                label for="comment-name" { "Your name" }
+                input id="comment-name" name="author_name" type="text" maxlength="80" required;
+                label for="comment-body" { "Comment" }
+                textarea id="comment-body" name="body" maxlength="2000" required;
+                button type="submit" { "Post comment" }
+            }
+        }
+        @if tier == "comment+rate" {
+            form.contribution method="post" action=(format!("/s/{token}/photos/{photo_id}/ratings")) {
+                h3 { "Rate this photo" }
+                label for="rating-name" { "Your name" }
+                input id="rating-name" name="author_name" type="text" maxlength="80" required;
+                label for="rating-value" { "Rating (1-5)" }
+                input id="rating-value" name="value" type="number" min="1" max="5" required;
+                button type="submit" { "Submit rating" }
+            }
+            form.contribution method="post" action=(format!("/s/{token}/photos/{photo_id}/color-tags")) {
+                h3 { "Color tag" }
+                label for="tag-name" { "Your name" }
+                input id="tag-name" name="author_name" type="text" maxlength="80" required;
+                label for="tag-color" { "Color" }
+                select id="tag-color" name="color" {
+                    @for color in lumenark_hub_core::COLOR_TAG_PALETTE {
+                        option value=(color) { (color) }
+                    }
+                }
+                button type="submit" { "Submit tag" }
+            }
+        }
+    }
 }

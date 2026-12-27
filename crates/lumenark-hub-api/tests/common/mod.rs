@@ -90,6 +90,18 @@ impl TestClient {
         Self::enroll_with(state).await
     }
 
+    /// Build a client with a custom contribution rate limit.
+    pub async fn with_contribution_limit(pool: PgPool, per_minute: u32) -> (Self, String) {
+        let state = AppState::new(
+            pool,
+            1000,
+            Arc::new(MemoryStore::default()),
+            10 * 1024 * 1024,
+        )
+        .with_contribution_limit(per_minute);
+        Self::enroll_with(state).await
+    }
+
     async fn enroll_with(state: AppState) -> (Self, String) {
         let app = router(state);
         let mut secret = [0u8; 32];
@@ -308,4 +320,25 @@ pub async fn create_share(
     let url = json["url"].as_str().unwrap().to_string();
     let token = url.strip_prefix("/s/").unwrap().to_string();
     (id, token)
+}
+
+/// POST a contribution payload as JSON (API client style).
+pub async fn post_json(client: &TestClient, path: &str, body: &str) -> Response<Body> {
+    let request = Request::post(path)
+        .header(axum::http::header::CONTENT_TYPE, "application/json")
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    client.send(request).await
+}
+
+/// POST a contribution payload as a browser form (urlencoded, no JS).
+pub async fn post_form(client: &TestClient, path: &str, body: &str) -> Response<Body> {
+    let request = Request::post(path)
+        .header(
+            axum::http::header::CONTENT_TYPE,
+            "application/x-www-form-urlencoded",
+        )
+        .body(Body::from(body.to_string()))
+        .unwrap();
+    client.send(request).await
 }

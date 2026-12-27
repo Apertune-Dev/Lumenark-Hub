@@ -130,5 +130,29 @@ allow-list; GPS/location keys are stripped unless the share has
 `allow_location: true` (web-gallery spec, metadata visibility). Pages are
 server-rendered HTML (maud templates, ADR-009) with escaped interpolation,
 alt text on every image, keyboard-operable native links, and WCAG AA
-contrast. Contribution endpoints (comments, ratings, color tags) arrive in
-the next slice under the same `/s/{token}/photos/{photo_id}/...` shape.
+contrast.
+
+## Guest contributions (`/s/{token}/photos/{photo_id}/...`)
+
+No signatures — the link token plus the share's permission tier are the
+credentials. Tier enforcement is **server-side on every request** (the UI
+only renders the forms a tier allows): `read` shares get `403 forbidden` on
+all contribution routes, `comment` shares allow comments only, and
+`comment+rate` shares allow comments, ratings, and color tags.
+
+| Method & path | Tier required | Body |
+|---|---|---|
+| `POST /s/{token}/photos/{photo_id}/comments` | `comment` or `comment+rate` | `{"author_name", "body"}` → 201 `{"id"}` |
+| `POST /s/{token}/photos/{photo_id}/ratings` | `comment+rate` | `{"author_name", "value"}` (1-5) → `{"value", "revision"}` |
+| `POST /s/{token}/photos/{photo_id}/color-tags` | `comment+rate` | `{"author_name", "color"}` (fixed palette: red, orange, yellow, green, blue, purple) → `{"color", "revision"}` |
+
+Bodies may be JSON (API clients) or form-encoded (the server-rendered
+browser forms on the detail page — no JavaScript required). Validation:
+`author_name` 1-80 chars (the display-name prompt), comment `body` 1-2000
+chars, rating `value` 1-5, color from the fixed palette. Ratings and color
+tags upsert per (share, photo, author_name) with an incrementing revision —
+guest values are per-author annotations and never overwrite the owner's own
+(ADR-007). Contributions are rate-limited per IP + token (default 30/min,
+`429 rate_limited` when exceeded) and audit-logged (`comment.add`,
+`rating.set`, `color_tag.set`, guest actor = null). Unknown photos or
+photos outside the share's collection return `404`.

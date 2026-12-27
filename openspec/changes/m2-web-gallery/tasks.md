@@ -46,11 +46,12 @@ python unittests) must be green before each PR.
 
 ## Guest contributions
 
-- [ ] Comment endpoint with display-name validation and tier enforcement (`comment+`)
-- [ ] Rating and color-tag endpoints with tier enforcement (`comment+rate`), upsert
+- [x] Comment endpoint with display-name validation and tier enforcement (`comment+`)
+- [x] Rating and color-tag endpoints with tier enforcement (`comment+rate`), upsert
   per author
-- [ ] Direct-API enforcement tests: `read` share gets 403 on every contribution route
-- [ ] Stricter rate limiting on public contribution routes
+- [x] Direct-API enforcement tests: `read` share gets 403 on every contribution route
+- [x] Stricter rate limiting on public contribution routes (per IP + token, default
+  30/min, `HUB`-independent `with_contribution_limit` override for tests)
 
 ## Verification and docs
 

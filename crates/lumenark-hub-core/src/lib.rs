@@ -268,3 +268,26 @@ mod filter_tests {
         );
     }
 }
+
+/// Fixed color-tag palette for guest contributions (M2 design §6).
+pub const COLOR_TAG_PALETTE: [&str; 6] = ["red", "orange", "yellow", "green", "blue", "purple"];
+
+/// Whether a color tag is in the fixed palette.
+pub fn is_valid_color_tag(color: &str) -> bool {
+    COLOR_TAG_PALETTE.contains(&color)
+}
+
+#[cfg(test)]
+mod palette_tests {
+    use super::{COLOR_TAG_PALETTE, is_valid_color_tag};
+
+    #[test]
+    fn palette_membership() {
+        assert!(is_valid_color_tag("red"));
+        assert!(is_valid_color_tag("purple"));
+        assert!(!is_valid_color_tag("mauve"));
+        assert!(!is_valid_color_tag(""));
+        assert!(!is_valid_color_tag("RED"), "palette is lowercase-only");
+        assert_eq!(COLOR_TAG_PALETTE.len(), 6);
+    }
+}

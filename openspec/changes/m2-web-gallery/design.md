@@ -195,3 +195,16 @@ design of record.
   `ShareRow` gained `Clone` for request extensions. Accessibility: native
   links only, alt text from title/caption, focus-visible outlines, colors
   verified ≥ WCAG AA (body 16:1, links 7:1, muted 6:1 on white).
+- **Slice 4 (guest contributions).** Contribution payloads accept both JSON
+  (API clients) and form-encoded bodies (the server-rendered browser forms)
+  via a small custom `ContributionPayload<T>` extractor that delegates to
+  axum's `Json`/`Form` by Content-Type — no new dependency (axum's `form`
+  feature is already enabled by default). Detail pages render tier-gated
+  forms that ask for the display name; the server re-validates everything
+  (author 1-80 chars, body 1-2000, value 1-5, fixed color palette in
+  `core::COLOR_TAG_PALETTE`) and enforces the tier on every request
+  (`403 forbidden`). Ratings/color tags upsert per (share, photo, author)
+  with `revision + 1` on update (ADR-007 per-author annotations). The
+  contribution limiter is keyed by `IP:token` (default 30/min). Audit
+  actions: `comment.add` (target = comment id), `rating.set` /
+  `color_tag.set` (target = photo id), guest actor = null.
