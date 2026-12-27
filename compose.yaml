@@ -1,0 +1,59 @@
+# Lumenark Hub — compose stack (M6 slice 4, OQ-15; design §5).
+#
+#   podman compose up -d --build     # build the hub image and start both
+#   podman compose ps                # health status
+#   podman compose down              # stop (SIGTERM; the hub drains gracefully)
+#
+# TLS: put a same-host reverse proxy with automatic certificates in front —
+# see docs/deployment.md ("TLS termination"). Two verified topologies:
+#
+# 1. THIS FILE (bridge + published port): container NAT hides client peer
+#    addresses — the hub sees the gateway IP, not the real peer (verified
+#    with podman 6.2 rootless: even 127.0.0.1-published connections arrive
+#    from a non-loopback address). HUB_REQUIRE_TLS is therefore set to 0
+#    here and enforcement moves to the host: the port is published on
+#    127.0.0.1 ONLY, so nothing off-host can reach the hub except through
+#    the TLS proxy. Do not publish on 0.0.0.0 with this setting.
+# 2. Hardened Linux variant (docs/deployment.md): network_mode: host keeps
+#    real peer addresses, so the default HUB_REQUIRE_TLS=1 works inside the
+#    hub — loopback proxy traffic passes, direct remote plain HTTP gets 426.
+services:
+  db:
+    image: docker.io/library/postgres:16
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: hub # CHANGE for any real deployment
+      POSTGRES_DB: lumenark_hub
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub -d lumenark_hub"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    # Not published: only the hub container reaches the database.
+
+  hub:
+    build:
+      context: .
+      dockerfile: Containerfile
+    # image: localhost/lumenark-hub:latest  # or a prebuilt image once published
+    environment:
+      HUB_DATABASE_URL: postgres://hub:hub@db:5432/lumenark_hub
+      HUB_BIND_ADDR: 0.0.0.0:8080
+      HUB_DATA_DIR: /data
+      HUB_REQUIRE_TLS: "0" # see the TLS note at the top of this file
+      # HUB_RATE_LIMIT_PER_MIN: "10"
+      # HUB_MAX_RENDITION_BYTES: "10485760"
+      # HUB_MAX_FILE_RELAY_BYTES: "536870912"
+    volumes:
+      - hub-data:/data
+    ports:
+      - "127.0.0.1:8080:8080" # loopback only; TLS proxy on the host (docs/deployment.md)
+    depends_on:
+      db:
+        condition: service_healthy
+
+volumes:
+  db-data:
+  hub-data:

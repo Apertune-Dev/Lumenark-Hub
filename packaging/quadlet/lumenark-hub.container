@@ -1,0 +1,37 @@
+# Lumenark Hub server (M6 slice 4; mirrors the compose hub service).
+#
+# Build the image first:  podman build -t localhost/lumenark-hub:latest .
+# TLS: publish on loopback ONLY and put a same-host TLS proxy in front
+# (docs/deployment.md). Container NAT hides client peer addresses, so
+# HUB_REQUIRE_TLS is 0 here and enforcement lives at the host proxy —
+# see the TLS note in compose.yaml. The hardened host-network variant
+# (Network=host, default HUB_REQUIRE_TLS=1) is documented in
+# docs/deployment.md.
+[Unit]
+Description=Lumenark Hub
+Requires=lumenark-hub-db.service
+After=lumenark-hub-db.service
+
+[Container]
+ContainerName=lumenark-hub
+Image=localhost/lumenark-hub:latest
+Environment=HUB_DATABASE_URL=postgres://hub:hub@lumenark-hub-db:5432/lumenark_hub
+Environment=HUB_BIND_ADDR=0.0.0.0:8080
+Environment=HUB_DATA_DIR=/data
+Environment=HUB_REQUIRE_TLS=0
+Volume=lumenark-hub-data:/data:Z
+Network=lumenark-hub.network
+PublishPort=127.0.0.1:8080:8080
+HealthCmd=curl -fsS http://127.0.0.1:8080/api/v1/health
+HealthInterval=30s
+HealthTimeout=5s
+HealthRetries=3
+
+[Service]
+# The hub exits if the database is unreachable at startup; restart until
+# the database unit is healthy. Stops are graceful (SIGTERM drains).
+Restart=always
+TimeoutStartSec=120
+
+[Install]
+WantedBy=default.target

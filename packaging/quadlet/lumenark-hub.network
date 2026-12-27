@@ -1,0 +1,9 @@
+# Lumenark Hub podman network (M6 slice 4; mirrors compose.yaml).
+# Install: copy this directory's units to ~/.config/containers/systemd/,
+# then: systemctl --user daemon-reload && systemctl --user start lumenark-hub.service
+[Unit]
+Description=Lumenark Hub container network
+
+[Network]
+Subnet=10.89.0.0/24
+Label=io.lumenark.hub=1

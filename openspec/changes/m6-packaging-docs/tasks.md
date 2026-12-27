@@ -39,17 +39,17 @@ recorded in each PR.
 
 ## Slice 4 — Container deliverable (OQ-15)
 
-- [ ] `Containerfile`: pinned `rust:1-bookworm` builder (`--locked` release build),
+- [x] `Containerfile`: pinned `rust:1-bookworm` builder (`--locked` release build),
   pinned `fedora:42` runtime (non-root `hub` user, ca-certificates, binary + NOTICE;
   debian fallback documented) (design §5)
-- [ ] `compose.yaml` (postgres:16 + hub, volumes, healthcheck, env) + `packaging/quadlet/`
+- [x] `compose.yaml` (postgres:16 + hub, volumes, healthcheck, env) + `packaging/quadlet/`
   units
-- [ ] `docs/deployment.md`: container quickstart, Quadlet install, environment
+- [x] `docs/deployment.md`: container quickstart, Quadlet install, environment
   variable reference, **TLS section with Caddy + nginx automatic-certificate
   examples**, same-host proxy note, `HUB_REQUIRE_TLS` escape hatch
-- [ ] Verification: `podman build` + compose up + curl `/api/v1/health` and
+- [x] Verification: `podman build` + compose up + curl `/api/v1/health` and
   `/api/v1/version` (recorded in the PR; note if podman unavailable)
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 5 — Packages + finale (OQ-16)
 

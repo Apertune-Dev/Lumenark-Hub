@@ -27,6 +27,35 @@ async fn main() -> Result<(), StartupError> {
     run().await
 }
 
+/// Graceful shutdown on SIGINT (Ctrl+C) and SIGTERM (unix: containers,
+/// systemd). A process running as container PID 1 only receives signals it
+/// has a handler for — without this, `podman stop` would wait out the
+/// timeout and SIGKILL (observed during M6 slice 4 verification).
+async fn shutdown_signal() {
+    let ctrl_c = async {
+        if let Err(err) = tokio::signal::ctrl_c().await {
+            eprintln!("lumenark-hub: ctrl_c handler error: {err}");
+        }
+    };
+    #[cfg(unix)]
+    let terminate = async {
+        match tokio::signal::unix::signal(tokio::signal::unix::SignalKind::terminate()) {
+            Ok(mut signal) => {
+                signal.recv().await;
+            }
+            Err(err) => eprintln!("lumenark-hub: SIGTERM handler error: {err}"),
+        }
+    };
+    #[cfg(not(unix))]
+    let terminate = std::future::pending::<()>();
+
+    tokio::select! {
+        _ = ctrl_c => {}
+        _ = terminate => {}
+    }
+    eprintln!("lumenark-hub: shutdown signal received, draining in-flight requests");
+}
+
 async fn run() -> Result<(), StartupError> {
     let database_url =
         std::env::var("HUB_DATABASE_URL").map_err(|_| StartupError::MissingDatabaseUrl)?;
@@ -106,6 +135,7 @@ async fn run() -> Result<(), StartupError> {
         listener,
         app.into_make_service_with_connect_info::<SocketAddr>(),
     )
+    .with_graceful_shutdown(shutdown_signal())
     .await?;
     Ok(())
 }
