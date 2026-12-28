@@ -353,7 +353,8 @@ Lumenark-app scope; project entries stay re-fetchable after TTL expiry
 (OQ-8d) — a new request for the same `record_id` is always accepted from a
 member. The **first upload wins**: a second upload while not pending gets
 `409 not_pending`. Open event streams are hinted on creation
-(`file_requested`, to edit-role members except the requester) and
+(`file_requested`, to edit-role members except the API key that created the
+request — the requester's other keys are notified, H11) and
 fulfillment (`file_ready`, to the requester only) — see
 [Change notifications](#change-notifications-sse-hint-channel) (H5).
 
@@ -452,9 +453,11 @@ data: {"share_id":"<uuid>"}
   gains a project (within one heartbeat interval).
 - `changes` — sent when a change record is appended to a project's log
   (push, project-deletion tombstone); `seq` is the new head.
-- `file_requested` (H5) — a member created a file request. Audience:
-  project members with the **edit** role (the owner counts), **except the
-  requester's own user**, so a holder of the file knows someone needs it.
+- `file_requested` (H5, H11) — a member created a file request. Audience:
+  project members with the **edit** role (the owner counts), **except the API
+  key that created the request** — the requester's other keys (same user,
+  other computers) **are** notified, so a holder of the file knows someone
+  needs it.
 - `file_ready` (H5) — a file request was fulfilled. Audience: **only the
   requester's user**, so their client can download.
 - `membership` (H5) — the user's own membership in a project was added,

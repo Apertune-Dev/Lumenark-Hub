@@ -2366,18 +2366,20 @@ async fn create_file_request(
         ));
     }
     let mut conn = state.pool.acquire().await?;
-    let key = authed_key(&mut conn, key_id).await?;
+    // Active-key check (the row itself is not needed here).
+    authed_key(&mut conn, key_id).await?;
     member_project(&mut conn, key_id, project_id).await?;
     let id = db::create_file_request(&mut conn, project_id, req.record_id, &req.file_kind, key_id)
         .await?;
     db::record_audit(&mut conn, Some(key_id), "file_request_created", Some(id)).await?;
-    // H5: hint to the other members with the edit role (not the requester).
+    // H5/H11: hint to the members with the edit role, excluding only the
+    // requesting key — the requester's other keys ARE notified.
     events::publish(
         &state,
         events::EventHint::FileRequested {
             project_id,
             request_id: id,
-            requester_user_id: key.user_id,
+            requester_key_id: key_id,
         },
     );
     let row = db::find_file_request(&mut conn, id)
