@@ -51,8 +51,11 @@ jobs:
         run: cargo test --workspace --all-targets
         env:
           DATABASE_URL: postgres://hub:hub@localhost:55432/lumenark_hub
-      - name: Docs consistency
-        run: python3 scripts/check_docs.py
+      - name: Docs consistency (incl. release tag vs workspace version)
+        # The tag must equal 'v' + the workspace version in Cargo.toml
+        # (docs/versioning.md); a tag cut before the version bump would
+        # publish packages labeled with the previous version.
+        run: python3 scripts/check_docs.py --release-tag "${GITHUB_REF#refs/tags/}"
       - name: NOTICE drift check
         run: python3 scripts/generate_notice.py --check
       - name: Script unit tests

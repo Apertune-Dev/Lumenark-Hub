@@ -152,6 +152,45 @@ class DocsCheckTests(unittest.TestCase):
         errors = check_docs.check_dependency_direction(self.root)
         self.assertTrue(any("one-way direction" in e for e in errors), errors)
 
+    def _write_workspace_version(self, version):
+        write(
+            self.root,
+            "Cargo.toml",
+            '[workspace]\nmembers = []\n\n[workspace.package]\n'
+            f'version = "{version}"\n',
+        )
+
+    def test_release_tag_matching_version_passes(self):
+        self._write_workspace_version("0.1.2-alpha")
+        self.assertEqual(
+            check_docs.check_release_tag(self.root, "v0.1.2-alpha"), []
+        )
+
+    def test_release_tag_mismatch_detected(self):
+        # The v0.1.2-alpha incident: tag cut before the version bump.
+        self._write_workspace_version("0.1.1-alpha1")
+        errors = check_docs.check_release_tag(self.root, "v0.1.2-alpha")
+        self.assertTrue(any("v0.1.2-alpha" in e for e in errors), errors)
+        self.assertTrue(any("0.1.1-alpha1" in e for e in errors), errors)
+
+    def test_release_tag_plain_version(self):
+        self._write_workspace_version("0.1.2")
+        self.assertEqual(check_docs.check_release_tag(self.root, "v0.1.2"), [])
+        errors = check_docs.check_release_tag(self.root, "v0.1.2-alpha")
+        self.assertTrue(any("does not match" in e for e in errors), errors)
+
+    def test_release_tag_skipped_without_workspace_version(self):
+        # No root Cargo.toml (temp test root): nothing to compare against.
+        self.assertEqual(
+            check_docs.check_release_tag(self.root, "v0.1.2-alpha"), []
+        )
+
+    def test_run_checks_includes_release_tag_when_given(self):
+        self._write_workspace_version("0.1.1-alpha1")
+        errors = check_docs.run_checks(self.root, release_tag="v0.1.2-alpha")
+        self.assertTrue(any("does not match" in e for e in errors), errors)
+        self.assertEqual(check_docs.run_checks(self.root), [])
+
 
 if __name__ == "__main__":
     unittest.main()
