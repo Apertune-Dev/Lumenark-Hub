@@ -88,7 +88,11 @@ release: the .deb downloads as `lumenark-hub_0.1.1.alpha1_amd64.deb`), while
 the packages' internal `Version` fields keep the `~` form and local builds via
 `scripts/build-packages.sh` produce the `~` filenames. The release
 pipeline (`.github/workflows/release.yml`) runs the project's checks on the
-tagged commit and publishes only when they pass; packages are built by
+tagged commit and publishes only when they pass; the gate includes
+`scripts/check_docs.py --release-tag <tag>`, which fails when the tag does
+not equal `v` + the workspace `version` in `Cargo.toml`, so a tag cut before
+the version bump cannot publish packages labeled with the previous version.
+Packages are built by
 `scripts/build-packages.sh`, the same script operators can run locally, and the
 container image is published to the project registry (see
 `docs/deployment.md`).

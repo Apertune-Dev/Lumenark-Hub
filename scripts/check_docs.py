@@ -2,12 +2,15 @@
 """Docs consistency checks for Lumenark Hub.
 
 Finds broken local links, spec domains missing from their indexes, ADRs
-missing from the decisions index, and specs that violate the OpenSpec
-Requirement/Scenario format.
+missing from the decisions index, specs that violate the OpenSpec
+Requirement/Scenario format, and crate dependencies that violate the
+one-way direction. With --release-tag TAG, also verifies that a release
+tag matches the workspace version in Cargo.toml (docs/versioning.md).
 
-Run: python3 scripts/check_docs.py
+Run: python3 scripts/check_docs.py [--release-tag vX.Y.Z[-id]]
 """
 
+import argparse
 import os
 import re
 import sys
@@ -188,7 +191,44 @@ def check_notice(root):
     return generate_notice.check(root)
 
 
-def run_checks(root):
+def workspace_version(root):
+    """Version from the [workspace.package] table of the root Cargo.toml.
+
+    Returns None when there is no Rust workspace version to compare against
+    (e.g. a temp test root), like check_dependency_direction does.
+    """
+    path = os.path.join(root, "Cargo.toml")
+    if not os.path.exists(path):
+        return None
+    m = re.search(r"^\[workspace\.package\](.*?)(?=^\[|\Z)", _read(path), re.S | re.M)
+    if not m:
+        return None
+    vm = re.search(r'^version\s*=\s*"([^"]+)"', m.group(1), re.M)
+    return vm.group(1) if vm else None
+
+
+def check_release_tag(root, tag):
+    """A release tag must match the workspace version (docs/versioning.md).
+
+    The tag is 'v' + the workspace version, pre-release identifier included
+    (e.g. version 0.1.2-alpha <-> tag v0.1.2-alpha). Package versions and
+    hub_version derive from the Cargo.toml version, so a tag cut before the
+    version bump publishes packages labeled with the previous version.
+    """
+    version = workspace_version(root)
+    if version is None:
+        return []
+    expected = "v" + version
+    if tag != expected:
+        return [
+            f"release tag '{tag}' does not match the workspace version "
+            f"'{version}' in Cargo.toml (expected '{expected}'); bump the "
+            "workspace version and re-tag (docs/versioning.md)"
+        ]
+    return []
+
+
+def run_checks(root, release_tag=None):
     errors = []
     errors += check_links(root)
     errors += check_spec_domains(root)
@@ -196,11 +236,24 @@ def run_checks(root):
     errors += check_spec_format(root)
     errors += check_dependency_direction(root)
     errors += check_notice(root)
+    if release_tag is not None:
+        errors += check_release_tag(root, release_tag)
     return errors
 
 
-def main():
-    errors = run_checks(ROOT)
+def main(argv=None):
+    parser = argparse.ArgumentParser(
+        description="Docs consistency checks for Lumenark Hub."
+    )
+    parser.add_argument(
+        "--release-tag",
+        metavar="TAG",
+        help="release tag being published; must equal 'v' + the workspace "
+        "version in Cargo.toml (docs/versioning.md). Passed by the release "
+        "workflow gate; omitted for ordinary branch CI.",
+    )
+    args = parser.parse_args(argv)
+    errors = run_checks(ROOT, release_tag=args.release_tag)
     if errors:
         print("Docs check FAILED:")
         for e in errors:
@@ -209,6 +262,11 @@ def main():
     print(
         "Docs check passed: links, spec domains, ADR index, spec format, "
         "dependency direction, and NOTICE are consistent."
+        + (
+            f" Release tag {args.release_tag} matches the workspace version."
+            if args.release_tag
+            else ""
+        )
     )
     return 0
 
