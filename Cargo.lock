@@ -858,7 +858,7 @@ checksum = "5d15f86d12da44cd8d4ec3c73984537eb7f4cadcb9776a575a0a8a05ca11005c"
 
 [[package]]
 name = "lumenark-hub-api"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "axum",
  "chrono",
@@ -880,7 +880,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-app"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "axum",
  "lumenark-hub-api",
@@ -893,7 +893,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-cli"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "lumenark-hub-core",
  "rand 0.10.5",
@@ -901,7 +901,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-core"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "serde_json",
  "sha2",
@@ -910,7 +910,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-db"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "chrono",
  "serde",
@@ -921,7 +921,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-identity"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "chrono",
  "lumenark-hub-core",
@@ -934,7 +934,7 @@ dependencies = [
 
 [[package]]
 name = "lumenark-hub-storage"
-version = "0.1.2-alpha"
+version = "0.1.2-alpha2"
 dependencies = [
  "thiserror",
  "tokio",
