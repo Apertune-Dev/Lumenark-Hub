@@ -3,9 +3,10 @@
 
 Finds broken local links, spec domains missing from their indexes, ADRs
 missing from the decisions index, specs that violate the OpenSpec
-Requirement/Scenario format, and crate dependencies that violate the
-one-way direction. With --release-tag TAG, also verifies that a release
-tag matches the workspace version in Cargo.toml (docs/versioning.md).
+Requirement/Scenario format, crate dependencies that violate the
+one-way direction, feature-map rows that name requirements or domains
+that do not exist, and — with --release-tag TAG — release tags that do
+not match the workspace version in Cargo.toml (docs/versioning.md).
 
 Run: python3 scripts/check_docs.py [--release-tag vX.Y.Z[-id]]
 """
@@ -228,6 +229,76 @@ def check_release_tag(root, tag):
     return []
 
 
+def _spec_requirements(root):
+    """Requirement names per domain, from openspec/specs/<domain>/spec.md."""
+    specs = {}
+    specs_dir = os.path.join(root, "openspec", "specs")
+    if not os.path.isdir(specs_dir):
+        return specs
+    for domain in sorted(os.listdir(specs_dir)):
+        path = os.path.join(specs_dir, domain, "spec.md")
+        if not os.path.isdir(os.path.join(specs_dir, domain)):
+            continue
+        if not os.path.exists(path):
+            continue
+        specs[domain] = re.findall(r"^### Requirement:\s*(.+?)\s*$", _read(path), re.M)
+    return specs
+
+
+def check_feature_map(root):
+    """docs/feature-map.md names existing requirements and uses every domain.
+
+    Each table row needs four columns; the requirements cell lists
+    `domain`: Name pairs separated by ';', names separated by ','.
+    Requirement names must not contain commas.
+    """
+    place = "docs/feature-map.md"
+    path = os.path.join(root, place)
+    if not os.path.exists(path):
+        return [f"{place} is missing"]
+    specs = _spec_requirements(root)
+    errors = []
+    named = set()
+    for line in _read(path).splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        row = [cell.strip() for cell in line.strip("|").split("|")]
+        if all(set(cell) <= {"-", ":", " "} for cell in row):
+            continue  # separator row
+        if row[0] == "The user wants to":
+            continue  # header row
+        where = f'{place}: row "{row[0]}"'
+        if len(row) != 4:
+            errors.append(f"{where} needs four columns")
+            continue
+        for part in row[3].split(";"):
+            part = part.strip()
+            if not part:
+                continue
+            m = re.fullmatch(r"`([^`]+)`:\s*(.+)", part)
+            if not m:
+                errors.append(
+                    f"{where} needs requirements like `sharing`: Share Management"
+                )
+                continue
+            domain, names = m.group(1), m.group(2)
+            if domain not in specs:
+                errors.append(
+                    f'{where} names domain "{domain}", which openspec/specs does not have'
+                )
+                continue
+            named.add(domain)
+            for name in (n.strip() for n in names.split(",")):
+                if name and name not in specs[domain]:
+                    errors.append(
+                        f'{where} names "{name}", which openspec/specs/{domain} does not have'
+                    )
+    for domain in sorted(set(specs) - named):
+        errors.append(f"{place}: nothing uses the domain {domain}")
+    return errors
+
+
 def run_checks(root, release_tag=None):
     errors = []
     errors += check_links(root)
@@ -235,6 +306,7 @@ def run_checks(root, release_tag=None):
     errors += check_adr_index(root)
     errors += check_spec_format(root)
     errors += check_dependency_direction(root)
+    errors += check_feature_map(root)
     errors += check_notice(root)
     if release_tag is not None:
         errors += check_release_tag(root, release_tag)
@@ -261,7 +333,7 @@ def main(argv=None):
         return 1
     print(
         "Docs check passed: links, spec domains, ADR index, spec format, "
-        "dependency direction, and NOTICE are consistent."
+        "dependency direction, feature map, and NOTICE are consistent."
         + (
             f" Release tag {args.release_tag} matches the workspace version."
             if args.release_tag

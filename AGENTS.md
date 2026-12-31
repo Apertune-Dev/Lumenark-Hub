@@ -9,7 +9,8 @@ provides a web gallery of web-sized images, permission-based share links with ex
 and offline-first collaboration sync between Lumenark applications.
 [`docs/roadmap.md`](docs/roadmap.md) says what works, what is next, and what is missing.
 
-**Current stage: planning.** The repository contains documentation and requirements only.
+**Current stage:** see [`docs/roadmap.md`](docs/roadmap.md) — it is the only place where
+project status is recorded.
 
 ## Never
 
@@ -65,6 +66,7 @@ extended with the storage crate in M2), enforced by `scripts/check_docs.py` in C
 | Work on sync or conflicts | `openspec/specs/sync/spec.md`, ADR-006, and Lumenark's `docs/photo-comments.md` for the stable-ID/revision/tombstone model |
 | Add a dependency or asset | `docs/licensing.md` |
 | Check project status | `docs/roadmap.md` (the only status source) |
+| Check what users can do, and what to try after a change | `docs/feature-map.md` |
 
 ## Commands
 
@@ -94,4 +96,48 @@ Database slices need a dev PostgreSQL (CI provides one as a service):
 podman run -d --name lumenark-hub-pg -e POSTGRES_USER=hub -e POSTGRES_PASSWORD=hub \
   -e POSTGRES_DB=lumenark_hub -p 55432:5432 docker.io/library/postgres:18-alpine
 export DATABASE_URL=postgres://hub:hub@localhost:55432/lumenark_hub
+```
+
+## Done means proven
+
+Code that compiles and passes its own tests can still do nothing for the user. A change is
+done when all of this is true:
+
+1. **Every scenario has a proof:** a test that fails without the change, or a try against
+   the running server. For a bug, first reproduce it, and see its new test fail.
+2. **What users can see or touch was used like they would.** For the Hub that means the
+   running server: start the dev PostgreSQL (see [Commands](#commands)) and the app
+   (below), then make the requests a Lumenark client or a gallery visitor would make —
+   `curl` against the endpoints in [`docs/api.md`](docs/api.md), or the gallery pages in a
+   browser — covering the rows of [`docs/feature-map.md`](docs/feature-map.md) that the
+   change touches. Start at the client's first request, not at the function behind it. A
+   new main task of users gets a row there.
+3. **Somebody else judged it.** Whoever writes a change does not grade it. Commit it, and
+   give it to a new agent or session with the skill
+   [`review-change`](.agents/skills/review-change/SKILL.md): it gets the branch, the task,
+   and all corrections in the words of the user, but not your explanations. It reports, you
+   fix, and it looks again, until nothing is left that must be fixed. If you cannot start
+   one, say in the pull request that nobody else reviewed it.
+4. **Every correction became a check.** When the user, a review, or CI corrects you, add
+   what would have caught it in the same pull request: a test, or else a lint in
+   `clippy.toml`, or else a rule in `scripts/check_docs.py` with its test in
+   `scripts/test_check_docs.py`.
+5. **The pull request says what was not tried.** Never write that something works if you
+   only expect it to.
+
+The files decide what may be left out, and not the author. Without a change in `crates/`,
+`packaging/`, `Containerfile`, `compose.yaml`, `Cargo.toml`, or `Cargo.lock`, a change needs
+no try of the running server, but a changed tool in `scripts/` must be used for its job,
+also by the reviewer. Corrections of typos in comments and documents need neither. The pull
+request names what was left out and why, and the reviewer says whether that is right.
+
+Trying the running server locally (the app runs its own migrations on start):
+
+```bash
+HUB_DATABASE_URL=postgres://hub:hub@localhost:55432/lumenark_hub \
+HUB_BIND_ADDR=127.0.0.1:8080 \
+cargo run -p lumenark-hub-app
+# Then, as a client or visitor would:
+curl -s http://127.0.0.1:8080/api/v1/version
+curl -s http://127.0.0.1:8080/api/v1/health
 ```

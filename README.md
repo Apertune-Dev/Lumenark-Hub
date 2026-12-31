@@ -72,6 +72,7 @@ project decisions are made. Community interactions are governed by the
 | [`docs/licensing.md`](docs/licensing.md) | License rules and notice obligations |
 | [`docs/dependencies.md`](docs/dependencies.md) | License-reviewed dependency record (feeds `NOTICE`) |
 | [`docs/roadmap.md`](docs/roadmap.md) | **Current status**, milestones, open decisions |
+| [`docs/feature-map.md`](docs/feature-map.md) | What users do with the Hub, and what to try after a change |
 | [`docs/decisions/`](docs/decisions/README.md) | **ADRs** — binding architectural decisions, with an index |
 | [`AGENTS.md`](AGENTS.md) | **Start here for AI agents** — rules, and what to read for each task |
 
