@@ -4,12 +4,8 @@ Thank you for helping improve Lumenark Hub. We welcome testers, coders,
 documentation writers, designers, and community support volunteers. You do not
 need to write Rust code to make a useful contribution.
 
-> **Current stage: planning.** The repository contains documentation and
-> requirements only. The most useful contributions right now are reviews of the
-> [requirements](../docs/requirements.md), the
-> [OpenSpec specifications](../openspec/specs/), and the
-> [architecture decisions](../docs/decisions/README.md) — plus answering the
-> [open decisions](../docs/roadmap.md#open-decisions).
+> Project status is recorded only in [the roadmap](../docs/roadmap.md); see it
+> for what is implemented, what is next, and what is missing.
 
 ## Ways to contribute
 
@@ -25,8 +21,8 @@ need to write Rust code to make a useful contribution.
 
 ### Test the application
 
-- Once implementation milestones land (see [the roadmap](../docs/roadmap.md)),
-  build and run the Hub, and help cover Linux, macOS, and Windows, different
+- Build and run the Hub (see [the roadmap](../docs/roadmap.md) for what is
+  implemented), and help cover Linux, macOS, and Windows, different
   browsers, PostgreSQL versions, and podman vs. bare-metal installs.
 - Report reproducible problems with the
   [bug report template](https://github.com/Apertune-Dev/Lumenark-Hub/issues/new?template=bug_report.md).
@@ -120,13 +116,18 @@ architectural decision record, or roadmap entry.
 4. **Verify.** Run the applicable checks:
 
    ```bash
+   cargo fmt --all -- --check
+   cargo clippy --workspace --all-targets -- -D warnings
+   cargo test --workspace --all-targets
    python3 scripts/check_docs.py
    python3 -m unittest discover -s scripts -p 'test_*.py' -v
    ```
 
-   Once implementation starts, the Rust checks (`cargo fmt`, `cargo clippy`,
-   `cargo test`) will be added here. If you cannot run a check, say so in the
-   pull request rather than claiming it passed.
+   If users can see or touch the change, try it as they would — against the
+   running server, with the rows of the
+   [feature map](../docs/feature-map.md) it concerns. AI agents follow
+   ["Done means proven"](../AGENTS.md#done-means-proven). If you cannot run a
+   check, say so in the pull request rather than claiming it passed.
 5. **Submit a pull request.** Link the issue or specification, summarize the
    change, list the checks and hand testing performed, and include screenshots
    for user-interface changes. Update `docs/dependencies.md` and the generated

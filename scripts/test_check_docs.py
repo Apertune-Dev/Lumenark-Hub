@@ -67,6 +67,13 @@ VALID_ADR_INDEX_MD = """# Architecture Decisions
 | [001](001-first-decision.md) | First rule |
 """
 
+VALID_FEATURE_MAP_MD = """# Feature Map
+
+| The user wants to | Starts at | Must see in the end | Requirements |
+|---|---|---|---|
+| Do something | Somewhere | It works | `platform`: Something |
+"""
+
 
 class DocsCheckTests(unittest.TestCase):
     def setUp(self):
@@ -78,6 +85,7 @@ class DocsCheckTests(unittest.TestCase):
         write(self.root, "docs/roadmap.md", "# Roadmap\n")
         write(self.root, "docs/decisions/README.md", VALID_ADR_INDEX_MD)
         write(self.root, "docs/decisions/001-first-decision.md", "# ADR-001\n")
+        write(self.root, "docs/feature-map.md", VALID_FEATURE_MAP_MD)
 
     def tearDown(self):
         self.tmp.cleanup()
@@ -190,6 +198,53 @@ class DocsCheckTests(unittest.TestCase):
         errors = check_docs.run_checks(self.root, release_tag="v0.1.2-alpha")
         self.assertTrue(any("does not match" in e for e in errors), errors)
         self.assertEqual(check_docs.run_checks(self.root), [])
+
+    def test_feature_map_missing_detected(self):
+        os.remove(os.path.join(self.root, "docs/feature-map.md"))
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any("is missing" in e for e in errors), errors)
+
+    def test_feature_map_with_an_old_requirement_name(self):
+        write(
+            self.root,
+            "docs/feature-map.md",
+            VALID_FEATURE_MAP_MD.replace("`platform`: Something", "`platform`: Stars"),
+        )
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any('"Stars"' in e for e in errors), errors)
+
+    def test_feature_map_with_an_unknown_domain(self):
+        write(
+            self.root,
+            "docs/feature-map.md",
+            VALID_FEATURE_MAP_MD.replace("`platform`: Something", "`bogus`: Something"),
+        )
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any('"bogus"' in e for e in errors), errors)
+
+    def test_feature_map_with_a_missing_column(self):
+        write(
+            self.root,
+            "docs/feature-map.md",
+            "# Feature Map\n\n| The user wants to | Starts at | Requirements |\n"
+            "|---|---|---|\n| Do something | Somewhere | `platform`: Something |\n",
+        )
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any("needs four columns" in e for e in errors), errors)
+
+    def test_feature_map_with_an_unused_domain(self):
+        write(self.root, "openspec/specs/extra/spec.md", VALID_SPEC_MD)
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any("nothing uses the domain extra" in e for e in errors), errors)
+
+    def test_feature_map_with_a_malformed_requirements_cell(self):
+        write(
+            self.root,
+            "docs/feature-map.md",
+            VALID_FEATURE_MAP_MD.replace("`platform`: Something", "platform: Something"),
+        )
+        errors = check_docs.check_feature_map(self.root)
+        self.assertTrue(any("needs requirements like" in e for e in errors), errors)
 
 
 if __name__ == "__main__":

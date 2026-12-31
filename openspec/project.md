@@ -9,8 +9,7 @@ This file provides project-level context for OpenSpec tooling and AI agents.
   and DAM). Provides a web gallery of web-sized images, permission-based share links with
   expiration, and a collaboration API that syncs edits between Lumenark applications with
   offline-first local storage and user-confirmed conflict resolution.
-- **Stage:** Planning — documentation and requirements only, no implementation yet. See
-  `docs/roadmap.md`.
+- **Stage:** see `docs/roadmap.md` — the only place where project status is recorded.
 
 ## Tech Stack
 
@@ -38,7 +37,8 @@ This project uses the OpenSpec **propose → apply → archive** workflow:
 
 1. Create a change under `openspec/changes/<name>/` with `proposal.md`, `design.md`,
    `tasks.md`, and delta specs.
-2. Implement tasks, checking them off in `tasks.md`.
+2. Implement tasks, checking them off in `tasks.md`. A task is only checked off
+   when it is proven (AGENTS.md "Done means proven").
 3. Archive: merge deltas into `openspec/specs/`, move the change to
    `openspec/changes/archive/<date>-<name>/`.
 
