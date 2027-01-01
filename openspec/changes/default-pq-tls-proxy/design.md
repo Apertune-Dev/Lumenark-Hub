@@ -68,11 +68,15 @@ Minimal Caddyfile sketch (final form in implementation):
 ```caddyfile
 {$HUB_DOMAIN:localhost} {
 	reverse_proxy 127.0.0.1:8080
-	# Go >= 1.24 default groups already prefer X25519MLKEM768;
-	# explicit tls directive only if a pin needs hardening:
-	# tls { groups x25519_mlkem768 x25519 secp256r1 }
 }
 ```
+
+No explicit key-exchange directive is needed: Go ≥ 1.24's default groups already
+prefer X25519MLKEM768. If a pin ever needs explicit hardening, the `tls` directive's
+`curves` subdirective is the mechanism — its exact group-name syntax SHALL be
+verified against the pinned Caddy version's documentation at implementation time
+(review round 3 found conflicting casings in secondary sources; do not copy a
+sketch without verifying).
 
 Certificate modes (owner decision 2027-01-01: local CA):
 
