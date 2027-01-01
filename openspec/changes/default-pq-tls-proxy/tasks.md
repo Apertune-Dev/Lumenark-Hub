@@ -4,9 +4,28 @@ Apply phase plan. Convention: each slice is an independently green PR (all five
 checks), PRs base `main`, merged in order. No implementation before this change is
 approved and ADR-014 is accepted (ADR-002). Owner decisions of 2027-01-01 are
 recorded in the proposal and ADR-014; the only open point left is the milestone
-number (proposal). Slice plan per design §6.
+number (proposal). Slice plan per design §6. Review round 1 (PR #84) findings are
+folded into these slices: the license-record tooling (design §4) lands before any
+stack change references the images, and the bridge variant gets a planned live proof
+(design §3 item 7).
 
-## Slice 1 — stack: bundled TLS proxy in compose + Quadlet (design §1, §2)
+## Slice 1 — tooling & license record (design §4)
+
+- [ ] `docs/dependencies.md`: new "Bundled assets" section for non-crate third-party
+      assets referenced by the deployment stack (columns: asset, version/digest pin,
+      license SPDX, obligations/notes)
+- [ ] `scripts/generate_notice.py` and/or `scripts/check_docs.py`: validate the
+      section — every image referenced in `compose.yaml`, `packaging/quadlet/`,
+      `Containerfile` appears in the table, and every row is referenced by the stack
+- [ ] Tests in `scripts/test_check_docs.py` / `scripts/test_generate_notice.py` for
+      the new rule (per AGENTS.md: a wrong check is fixed with a test)
+- [ ] Record Caddy (pinned digest, Apache-2.0) and postgres in the section
+- [ ] Prove the tool for its job: the check FAILS without the entry, PASSES with it
+      (record both runs in the PR); independent review of the scripts change per
+      AGENTS.md "done means proven"
+- [ ] All five checks green
+
+## Slice 2 — stack: bundled TLS proxy in compose + Quadlet (design §1, §2)
 
 - [ ] `compose.yaml`: add the proxy service (Caddy, pinned by digest to a Go ≥ 1.24
       build — pin verified and recorded in the PR), Caddyfile mounted, certificate
@@ -16,7 +35,8 @@ number (proposal). Slice plan per design §6.
       `127.0.0.1:8080` with `HUB_REQUIRE_TLS=1`; proxy binds 443 (80 only when public
       ACME certificates are used)
 - [ ] `compose.yaml`: database stays on the bridge network with its port published on
-      127.0.0.1 only; `HUB_DATABASE_URL` points at 127.0.0.1:5432
+      the configurable loopback port `HUB_DB_PUBLISH_PORT` (default 55432);
+      `HUB_DATABASE_URL` points at `127.0.0.1:$HUB_DB_PUBLISH_PORT`
 - [ ] Documented bridge variant for hosts without host networking (Hub port
       unpublished, `HUB_REQUIRE_TLS=0`) — compose override file or documented variant
 - [ ] `packaging/quadlet/`: matching proxy unit + network updates (host networking for
@@ -24,26 +44,29 @@ number (proposal). Slice plan per design §6.
 - [ ] Header comments rewritten (topology, TLS note, host-port-conflict note)
 - [ ] All five checks green
 
-## Slice 2 — proof + docs (design §3, §4, §5)
+## Slice 3 — proof + docs (design §3, §5)
 
-- [ ] Live verification against the running default stack, results recorded in the PR:
-      PQ handshake negotiates X25519MLKEM768 (PQ-capable probe); classical-only client
-      falls back and connects; self-generated local-CA certificate served when none
-      provided; version/health/gallery requests through the proxy succeed; Hub port
-      refused from off-host while the proxy port answers; `HUB_REQUIRE_TLS=1`
-      enforcement confirmed (loopback passes, direct remote plain HTTP → 426 when the
-      Hub is bound wider)
+- [ ] Live verification against the running default stack, results recorded in the PR
+      (design §3 items 1–6): PQ handshake negotiates X25519MLKEM768 (PQ-capable
+      probe); classical-only client falls back and connects; self-generated local-CA
+      certificate served when none provided; version/health/gallery requests through
+      the proxy succeed; Hub port refused from off-host while the proxy port answers;
+      `HUB_REQUIRE_TLS=1` enforcement confirmed (loopback passes, direct remote plain
+      HTTP → 426 when the Hub is bound wider, TCP-refused at the default loopback
+      bind)
+- [ ] Bridge variant exercised live (design §3 item 7): stack starts, gallery
+      reachable over HTTPS through the proxy, Hub port refused from off-host —
+      proves the "Host without host networking" spec scenario
 - [ ] `docs/deployment.md`: TLS section rewritten (host-network default topology,
       bridge variant, certificate modes and trust instructions, verification commands,
-      host-port-conflict note, operator-responsibility statement); bare-metal section
+      host-port-conflict note incl. the configurable db port, operator-responsibility
+      statement); **preserves today's rate-limit-buckets note**; bare-metal section
       keeps a PQ-capable example and states the choice is the operator's
-- [ ] `docs/dependencies.md`: Caddy entry (Apache-2.0, attribution, obligations) per
-      `docs/licensing.md`
 - [ ] `docs/feature-map.md` updated if a user-visible row changed (decide during
       implementation)
 - [ ] All five checks green
 
-## Slice 3 — finale
+## Slice 4 — finale
 
 - [ ] Merge the delta (`specs/platform/spec.md`) into `openspec/specs/platform/spec.md`
 - [ ] `docs/requirements.md` §5.1: human-readable summary line for the new requirement

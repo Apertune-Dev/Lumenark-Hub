@@ -32,15 +32,19 @@ not the Hub application.
 Owner decisions recorded with this ADR (2027-01-01): hybrid X25519MLKEM768 with
 classical fallback (over pure ML-KEM); **Caddy** as the bundled proxy; **Caddy local-CA**
 certificates as the self-generated default; classical-only clients SHALL still connect;
-**host networking** as the default topology so the Hub keeps real peer addresses and
-the in-code `426` enforcement.
+**host networking** as the default topology so loopback proxy traffic passes
+`HUB_REQUIRE_TLS=1` and direct connections keep real peer addresses for the in-code
+`426` enforcement.
 
 ## Decision
 
 1. **The default container stack bundles a TLS-terminating reverse proxy.**
    `compose.yaml` and the Quadlet units SHALL include a proxy service in front of the
-   Hub. The Hub keeps speaking plain HTTP on the internal container network only, and
-   its port SHALL NOT be published on the host; only the proxy's ports are published.
+   Hub. Under the default host-networking topology (decision 6) the Hub binds
+   `127.0.0.1:8080` and the proxy binds `:443` directly on the host — nothing is
+   "published" and nothing off-host can reach the Hub. In the documented bridge
+   variant (hosts without host networking) the Hub's port SHALL NOT be published and
+   only the proxy's ports are published.
 2. **Hybrid post-quantum key exchange by default.** The proxy SHALL offer
    X25519MLKEM768 as the preferred TLS 1.3 key exchange, with classical key exchange
    (X25519, secp256r1) as fallback, so clients without ML-KEM support still connect.
@@ -51,19 +55,26 @@ the in-code `426` enforcement.
    documentation SHALL say so explicitly.
 4. **Proxy: Caddy** (owner decision, 2027-01-01), pinned to a release built with
    Go ≥ 1.24, whose `crypto/tls` enables X25519MLKEM768 by default. Caddy is
-   Apache-2.0 and SHALL be recorded in [../dependencies.md](../dependencies.md) per
-   [../licensing.md](../licensing.md) before the change is merged.
+   Apache-2.0 and SHALL be recorded as a bundled asset in
+   [../dependencies.md](../dependencies.md) per [../licensing.md](../licensing.md)
+   before the implementation PR that references the image merges (the change extends
+   the license-record tooling for non-crate assets — see the change design §4).
 5. **Bare metal keeps its responsibility model.** The operator terminates TLS
    themselves; the deployment documentation SHALL provide a PQ-capable example
    configuration and state that the choice is theirs.
 6. **Host networking is the default topology (owner decision, 2027-01-01).** The
-   default stack runs the Hub and the proxy with `network_mode: host` (Linux), so the
-   Hub sees real peer addresses and keeps `HUB_REQUIRE_TLS=1`: loopback proxy traffic
-   passes, direct remote plain HTTP gets `426 tls_required` (both verified live in M6).
-   The Hub binds `127.0.0.1:8080` by default (nothing off-host can connect at all),
-   with the `426` enforcement as defense in depth for operators who bind wider. A
-   documented **bridge variant** (Hub port unpublished, `HUB_REQUIRE_TLS=0`, enforcement
-   at the publishing boundary) SHALL exist for hosts without host networking
+   default stack runs the Hub and the proxy with `network_mode: host` (Linux). The
+   genuine effects, stated precisely: proxied client traffic reaches the Hub from the
+   proxy's **loopback** address (the Hub never sees real client IPs through a
+   same-host proxy — today's deployment docs say the same), so `HUB_REQUIRE_TLS=1`
+   passes proxy traffic; **direct** connections show real peer addresses, so an
+   operator who binds the Hub wider than loopback gets `426 tls_required` for remote
+   plain HTTP (verified live in M6 with the Hub bound `0.0.0.0`, topology B — with the
+   default loopback bind, remote clients are refused at TCP level instead). The Hub
+   binds `127.0.0.1:8080` by default (nothing off-host can connect at all), with the
+   `426` enforcement as defense in depth for operators who bind wider. A documented
+   **bridge variant** (Hub port unpublished, `HUB_REQUIRE_TLS=0`, enforcement at the
+   publishing boundary) SHALL exist for hosts without host networking
    (e.g. podman machine on macOS/Windows).
 
 ## Consequences
@@ -75,11 +86,19 @@ the in-code `426` enforcement.
 - **The default stack becomes Linux-specific** (host networking). Hosts without host
   networking use the documented bridge variant, where the in-code `426` enforcement
   cannot see real peers and safety relies on the Hub port not being published.
-- With host networking, host port conflicts become the operator's concern (443, and
-  5432/8080 if bound wider than loopback); the database stays on the bridge network
-  with its port published on 127.0.0.1 only, so PostgreSQL is never exposed on the LAN.
+- With host networking, host port conflicts become the operator's concern (443 on the
+  host; 8080 only if the Hub is bound wider than loopback). The database stays on the
+  bridge network with its port published on a **configurable loopback port**
+  (default 55432, not 5432, to avoid colliding with a local PostgreSQL install), so
+  PostgreSQL is never exposed on the LAN.
+- **Rate limiting behind the proxy:** the Hub keys per-IP rate limits on the TCP peer
+  address and ignores `X-Forwarded-For`; behind the bundled proxy, requests without a
+  valid key share the proxy's loopback bucket (`HUB_RATE_LIMIT_PER_MIN`, default 10),
+  while keyed requests are limited per key. The deployment documentation SHALL
+  preserve this note (it exists in today's docs/deployment.md).
 - Certificate **signatures remain classical** (Ed25519/ECDSA): TLS has no standardized
   post-quantum signature scheme. This ADR delivers post-quantum **confidentiality**,
   not post-quantum authentication.
-- The Caddy image becomes a supplied asset of the default stack: license review entry
-  required before merge; the Hub image itself is unchanged.
+- The Caddy image becomes a supplied asset of the default stack: a license review
+  entry in the bundled-assets record is required before the implementation PR that
+  references it merges; the Hub image itself is unchanged.

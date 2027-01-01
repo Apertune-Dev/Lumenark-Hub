@@ -39,22 +39,27 @@ recorded in [ADR-014](../../../docs/decisions/014-default-stack-post-quantum-tls
   setups own their encryption choices.
 - **`compose.yaml` + `packaging/quadlet/`**: add the proxy service (Caddy, owner
   decision 2027-01-01); **host networking is the default topology** (owner decision
-  2027-01-01) so the Hub keeps real peer addresses and `HUB_REQUIRE_TLS=1` with the
-  in-code `426` enforcement; the Hub binds `127.0.0.1:8080` by default; the database
-  stays on the bridge network with its port published on 127.0.0.1 only; the proxy
-  publishes 443 (and 80 only if automatic public certificates are used). A documented
-  bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`) covers hosts without host
-  networking.
+  2027-01-01) so loopback proxy traffic passes `HUB_REQUIRE_TLS=1` and direct
+  connections keep real peer addresses for the in-code `426` enforcement; the Hub
+  binds `127.0.0.1:8080` by default; the database stays on the bridge network with
+  its port published on a configurable loopback port (default 55432, not 5432); the
+  proxy binds 443 on the host (and 80 only if automatic public certificates are
+  used). A documented bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`)
+  covers hosts without host networking.
+- **License-record tooling** (`scripts/generate_notice.py` / `scripts/check_docs.py`
+  + tests, design §4): the current Approved table cannot record container images
+  (its rows must resolve in `Cargo.lock`), so a **"Bundled assets"** section is added
+  to `docs/dependencies.md` and the docs check extended to validate it against the
+  stack files; Caddy and postgres are recorded there **before** any stack change
+  references the images. The `scripts/` change is proven and reviewed per AGENTS.md.
 - **`docs/deployment.md`**: TLS section rewritten for the bundled proxy (topology,
-  certificate trust, verification); bare-metal section states operator responsibility
-  and keeps a PQ-capable example.
-- **`docs/dependencies.md`**: Caddy license entry (Apache-2.0) per
-  `docs/licensing.md`, before merge.
+  certificate trust, verification, host-port conflicts), preserving today's
+  rate-limit-buckets note; bare-metal section states operator responsibility and
+  keeps a PQ-capable example.
 - **`docs/requirements.md`**: human-readable summary line for the new requirement
   (finale slice).
 - **No Hub application code changes**; `HUB_REQUIRE_TLS` semantics and the `426`
-  enforcement are unchanged (the default stack now uses host networking so the
-  enforcement keeps seeing real peer addresses).
+  enforcement are unchanged.
 
 ## Non-goals
 
@@ -77,9 +82,10 @@ recorded in [ADR-014](../../../docs/decisions/014-default-stack-post-quantum-tls
 3. **Classical fallback allowed:** clients without ML-KEM still connect via classical
    key exchange; nothing is refused for lacking post-quantum support.
 4. **Host networking default:** the default stack runs Hub + proxy with
-   `network_mode: host` (Linux) so the Hub sees real peer addresses and keeps
-   `HUB_REQUIRE_TLS=1` / `426` enforcement; a documented bridge variant (Hub port
-   unpublished, `HUB_REQUIRE_TLS=0`) covers hosts without host networking.
+   `network_mode: host` (Linux) so loopback proxy traffic passes `HUB_REQUIRE_TLS=1`
+   and direct connections keep real peer addresses for the `426` enforcement;
+   a documented bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`) covers
+   hosts without host networking.
 
 ## Open points (owner decisions, recommendations in parentheses)
 

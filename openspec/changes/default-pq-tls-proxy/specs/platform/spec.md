@@ -11,8 +11,8 @@ See the [change proposal](../../proposal.md), [design](../../design.md), and
 ### Requirement: Self-Hosted Deployment Modes
 
 The Hub SHALL support two installation modes: a podman container (with a compose or
-Quadlet setup that includes PostgreSQL) and a bare-metal installation with PostgreSQL
-installed as a requirement.
+Quadlet setup that includes PostgreSQL and the bundled TLS-terminating proxy) and a
+bare-metal installation with PostgreSQL installed as a requirement.
 
 #### Scenario: Run as a container
 - **WHEN** an operator deploys the published podman image with the provided compose or
@@ -75,9 +75,10 @@ responsible for their own encryption choices.
 
 #### Scenario: Direct remote plain HTTP to the Hub
 - **WHEN** a client reaches the Hub directly over plain HTTP from a non-localhost
-  address in the default stack
-- **THEN** the connection SHALL be refused with `426 tls_required` (peer-address
-  enforcement preserved)
+  address
+- **THEN** the connection SHALL be refused: at TCP level when the Hub is bound to
+  loopback (the default bind), with `426 tls_required` when the operator binds the
+  Hub wider than loopback (peer-address enforcement preserved)
 
 #### Scenario: Host without host networking
 - **WHEN** the host platform does not support host networking (for example podman
