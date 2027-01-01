@@ -80,7 +80,10 @@ local-postgres and the AGENTS.md dev-db ports.
 
 - [ ] Merge the delta (`specs/platform/spec.md`) into `openspec/specs/platform/spec.md`
 - [ ] `docs/requirements.md` §5.1: human-readable summary line for the new requirement
-- [ ] ADR-014 status Proposed → Accepted (owner approval recorded)
+- [ ] ADR-014 status Proposed → Accepted (owner approval recorded) — performed early
+      by the precursor PR `docs/adr-014-accepted` (owner decision 2027-01-01:
+      "mark Accepted now", resolving the ordering against the gate above); the
+      finale only verifies the status is Accepted everywhere it is stated
 - [ ] Archive the change
       (`git mv openspec/changes/default-pq-tls-proxy openspec/changes/archive/<date>-default-pq-tls-proxy/`)
 - [ ] `docs/roadmap.md`: milestone entry (M12, owner decision) — the only place
