@@ -21,7 +21,7 @@ Two facts make this worth doing now:
 2026-12-27). This change affects the **default deployment package** — `compose.yaml`,
 the Quadlet units, and the deployment docs — not Hub application code. The decision is
 recorded in [ADR-014](../../../docs/decisions/014-default-stack-post-quantum-tls.md)
-(proposed; takes effect on owner approval).
+(accepted 2027-01-01, owner approval recorded).
 
 ## What Changes
 
