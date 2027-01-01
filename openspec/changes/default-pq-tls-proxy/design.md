@@ -1,8 +1,8 @@
 # Default Stack Post-Quantum TLS — Design
 
-Owner decisions of 2027-01-01 (proposal "Owner decisions", ADR-014) are reflected
-throughout; the only remaining open point is the milestone number. Section numbers
-are referenced from `proposal.md` and `tasks.md`.
+All owner decisions (proposal "Owner decisions", ADR-014 — including milestone M12)
+are reflected throughout; no open points remain. Section numbers are referenced
+from `proposal.md` and `tasks.md`.
 
 ## 1. Topology
 

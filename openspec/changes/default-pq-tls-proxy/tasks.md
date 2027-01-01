@@ -2,13 +2,13 @@
 
 Apply phase plan. Convention: each slice is an independently green PR (all five
 checks), PRs base `main`, merged in order. No implementation before this change is
-approved and ADR-014 is accepted (ADR-002). Owner decisions of 2027-01-01 are
-recorded in the proposal and ADR-014; the only open point left is the milestone
-number (proposal). Slice plan per design §6. Review rounds 1–2 (PR #84) findings are
-folded into these slices: the license-record tooling (design §4) uses
-record-with-reference ordering so every slice stays green under the bidirectional
-rule, the bridge variant gets a planned live proof (design §3 item 7), and the db
-loopback port default avoids both the local-postgres and the AGENTS.md dev-db ports.
+approved and ADR-014 is accepted (ADR-002). All owner decisions are recorded in the
+proposal and ADR-014 (including milestone M12); no open points remain. Slice plan
+per design §6. Review rounds 1–3 (PR #84) findings are folded into these slices:
+the license-record tooling (design §4) uses record-with-reference ordering so every
+slice stays green under the bidirectional rule, the bridge variant gets a planned
+live proof (design §3 item 7), and the db loopback port default avoids both the
+local-postgres and the AGENTS.md dev-db ports.
 
 ## Slice 1 — tooling & license record (design §4)
 
@@ -83,6 +83,6 @@ loopback port default avoids both the local-postgres and the AGENTS.md dev-db po
 - [ ] ADR-014 status Proposed → Accepted (owner approval recorded)
 - [ ] Archive the change
       (`git mv openspec/changes/default-pq-tls-proxy openspec/changes/archive/<date>-default-pq-tls-proxy/`)
-- [ ] `docs/roadmap.md`: milestone entry (number per proposal open point 1) — the only
-      place status is recorded
+- [ ] `docs/roadmap.md`: milestone entry (M12, owner decision) — the only place
+      status is recorded
 - [ ] All five checks green

@@ -90,9 +90,6 @@ recorded in [ADR-014](../../../docs/decisions/014-default-stack-post-quantum-tls
    and direct connections keep real peer addresses for the `426` enforcement;
    a documented bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`) covers
    hosts without host networking.
-
-## Open points (owner decisions, recommendations in parentheses)
-
-1. **Milestone number.** The other active change
-   (`stream-shutdown-and-file-requested-audience`) proposes M11; this change would be
-   **M12** (recommended) or slotted as you prefer.
+5. **Milestone number: M12** (owner decision, 2027-01-01). The other active change
+   (`stream-shutdown-and-file-requested-audience`) proposes M11 for itself; this
+   change takes M12. No open points remain.
