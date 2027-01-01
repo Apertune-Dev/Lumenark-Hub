@@ -42,16 +42,20 @@ recorded in [ADR-014](../../../docs/decisions/014-default-stack-post-quantum-tls
   2027-01-01) so loopback proxy traffic passes `HUB_REQUIRE_TLS=1` and direct
   connections keep real peer addresses for the in-code `426` enforcement; the Hub
   binds `127.0.0.1:8080` by default; the database stays on the bridge network with
-  its port published on a configurable loopback port (default 55432, not 5432); the
+  its port published on a configurable loopback port (default 55433 — avoiding both
+  a local PostgreSQL on 5432 and the AGENTS.md dev database on 55432); the
   proxy binds 443 on the host (and 80 only if automatic public certificates are
   used). A documented bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`)
   covers hosts without host networking.
 - **License-record tooling** (`scripts/generate_notice.py` / `scripts/check_docs.py`
   + tests, design §4): the current Approved table cannot record container images
   (its rows must resolve in `Cargo.lock`), so a **"Bundled assets"** section is added
-  to `docs/dependencies.md` and the docs check extended to validate it against the
-  stack files; Caddy and postgres are recorded there **before** any stack change
-  references the images. The `scripts/` change is proven and reviewed per AGENTS.md.
+  to `docs/dependencies.md` and the docs check extended to validate it bidirectionally
+  against the stack files (active references only; first-party `localhost/lumenark-hub*`
+  exempt). Recording follows reference — an image is recorded in the same PR that
+  first references it: slice 1 records the images already referenced today
+  (`postgres:16`, `rust:1-bookworm`, `fedora:42`), slice 2 records Caddy with the
+  proxy service. The `scripts/` change is proven and reviewed per AGENTS.md.
 - **`docs/deployment.md`**: TLS section rewritten for the bundled proxy (topology,
   certificate trust, verification, host-port conflicts), preserving today's
   rate-limit-buckets note; bare-metal section states operator responsibility and

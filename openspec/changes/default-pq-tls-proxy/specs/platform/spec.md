@@ -51,11 +51,12 @@ bundled reverse proxy that offers the hybrid post-quantum key exchange
 exchange, with classical key exchange as fallback. When the operator provides no
 certificate, the proxy SHALL use a self-generated certificate. The Hub application
 SHALL NOT terminate TLS itself (OQ-14). The default stack SHALL preserve the Hub's
-peer-address enforcement (`HUB_REQUIRE_TLS=1`, real peer addresses via host
-networking on Linux); a documented bridge variant (Hub port unpublished,
-`HUB_REQUIRE_TLS=0`) SHALL exist for hosts without host networking. Operators who run
-their own proxy, provide their own certificates, or install bare metal SHALL be
-responsible for their own encryption choices.
+peer-address enforcement (`HUB_REQUIRE_TLS=1`): under host networking on Linux,
+loopback proxy traffic passes and direct connections show real peer addresses. A
+documented bridge variant (Hub port unpublished, `HUB_REQUIRE_TLS=0`) SHALL exist for
+hosts without host networking. Operators who run their own proxy, provide their own
+certificates, or install bare metal SHALL be responsible for their own encryption
+choices.
 
 #### Scenario: Default stack without operator certificates
 - **WHEN** an operator starts the provided compose or Quadlet stack without providing

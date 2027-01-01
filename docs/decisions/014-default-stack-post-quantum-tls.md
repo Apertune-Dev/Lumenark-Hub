@@ -89,8 +89,8 @@ certificates as the self-generated default; classical-only clients SHALL still c
 - With host networking, host port conflicts become the operator's concern (443 on the
   host; 8080 only if the Hub is bound wider than loopback). The database stays on the
   bridge network with its port published on a **configurable loopback port**
-  (default 55432, not 5432, to avoid colliding with a local PostgreSQL install), so
-  PostgreSQL is never exposed on the LAN.
+  (default 55433 — avoiding both a local PostgreSQL on 5432 and the AGENTS.md dev
+  database on 55432), so PostgreSQL is never exposed on the LAN.
 - **Rate limiting behind the proxy:** the Hub keys per-IP rate limits on the TCP peer
   address and ignores `X-Forwarded-For`; behind the bundled proxy, requests without a
   valid key share the proxy's loopback bucket (`HUB_RATE_LIMIT_PER_MIN`, default 10),

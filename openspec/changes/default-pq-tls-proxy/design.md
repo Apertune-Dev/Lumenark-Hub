@@ -22,7 +22,7 @@ internet / LAN
       │  are never visible through a same-host proxy); direct connections show real
       │  peers → 426 when bound wider than loopback
       ▼
-  db (bridge network)             port published on 127.0.0.1:${HUB_DB_PUBLISH_PORT:-55432}
+  db (bridge network)             port published on 127.0.0.1:${HUB_DB_PUBLISH_PORT:-55433}
                                   (loopback only; PostgreSQL never exposed on the LAN)
 ```
 
@@ -34,14 +34,16 @@ internet / LAN
   `127.0.0.1:8080` by default means nothing off-host can open a TCP connection to the
   Hub at all; the `426` enforcement is defense in depth.
 - **Database stays bridged** with its port published on a **configurable loopback
-  port** (`HUB_DB_PUBLISH_PORT`, default **55432** — deliberately not 5432, which
-  collides with a common local PostgreSQL install); the host-network Hub connects via
-  `postgres://hub:hub@127.0.0.1:${HUB_DB_PUBLISH_PORT:-55432}/lumenark_hub`.
+  port** (`HUB_DB_PUBLISH_PORT`, default **55433** — deliberately not 5432, which
+  collides with a common local PostgreSQL install, and not 55432, which is the port
+  of the AGENTS.md dev database, so a developer running both hits no conflict); the
+  host-network Hub connects via
+  `postgres://hub:hub@127.0.0.1:${HUB_DB_PUBLISH_PORT:-55433}/lumenark_hub`.
   Rejected alternative: all three on host networking — stock PostgreSQL listens on
   all interfaces there, which would expose it on the LAN unless reconfigured
   (`listen_addresses='localhost'`); the loopback-published bridge port avoids that
   footgun. The loopback publish can still conflict with anything else already on
-  55432 — that remains an operator concern, documented.
+  55433 — that remains an operator concern, documented.
 - **Host port conflicts are the operator's concern** (443 on the host; the db
   loopback port; 8080 only if the Hub is bound wider than loopback) — documented in
   docs/deployment.md.
@@ -121,25 +123,37 @@ not resolve in `Cargo.lock` (verified by review: adding a Caddy row breaks
 stand. (The gap pre-exists: today's `compose.yaml` already references
 `postgres:16` unrecorded.)
 
-**Planned mechanism (slice 1, before any stack change references the images):**
+**Planned mechanism (slice 1, before any stack change references new images):**
 
 - Add a **"Bundled assets"** section to `docs/dependencies.md` for non-crate
   third-party assets referenced by the deployment stack (container images), with
   columns for asset, version/digest pin, license (SPDX), and obligations/notes —
   satisfying licensing.md's "never add a dependency or asset silently" for images.
-- Extend the tooling so the docs check validates that section: every image
-  referenced in `compose.yaml`, `packaging/quadlet/`, and `Containerfile` SHALL
-  appear in the Bundled assets table, and every table row SHALL be referenced by the
-  stack (extend `scripts/generate_notice.py` `consistency_errors` and/or
+- Extend the tooling so the docs check validates that section **bidirectionally**:
+  every image actively referenced in `compose.yaml`, `packaging/quadlet/`, and
+  `Containerfile` SHALL appear in the Bundled assets table, and every table row
+  SHALL be actively referenced by the stack (commented-out references do not
+  count). Extend `scripts/generate_notice.py` `consistency_errors` and/or
   `scripts/check_docs.py`, with tests in `scripts/test_check_docs.py` /
-  `scripts/test_generate_notice.py`).
-- Record **Caddy** (pinned digest) and **postgres** in the new section.
+  `scripts/test_generate_notice.py`.
+- **First-party exemption:** images built from this repository's own `Containerfile`
+  (`localhost/lumenark-hub*`) are exempt — first-party, their attributions come from
+  the generated `NOTICE` inside the image.
+- **Record-with-reference ordering:** an image is recorded in the **same PR that
+  first references it** (never silently — the record lands with the reference, so
+  every slice stays green under the bidirectional rule). Concretely:
+  - **Slice 1** records the images already referenced today: `postgres:16`
+    (compose.yaml, Quadlet db), `rust:1-bookworm` (Containerfile builder),
+    `fedora:42` (Containerfile runtime) — this also fixes the pre-existing
+    unrecorded gap.
+  - **Slice 2** records **Caddy** (pinned digest) in the same PR that adds the
+    proxy service referencing it.
 - The generated `NOTICE` (crate attributions for Hub distributions) is unchanged in
   content — images carry their own licenses inside the image — but the *mechanism*
-  claim matters: the entry lives in the new section, not the Approved table, and the
-  check enforces it.
+  claim matters: the entries live in the new section, not the Approved table, and
+  the check enforces it.
 - Per AGENTS.md, the `scripts/` change must itself be proven (the tool used for its
-  job: the check fails without the entry, passes with it) and independently
+  job: the check fails without an entry, passes with it) and independently
   reviewed, in the same PR.
 
 ## 5. Documentation updates
@@ -165,16 +179,18 @@ stand. (The gap pre-exists: today's `compose.yaml` already references
 
 1. **Slice 1 — tooling & license record (§4):** add the "Bundled assets" section to
    `docs/dependencies.md`, extend `scripts/generate_notice.py` /
-   `scripts/check_docs.py` to validate it against the stack files, with tests in
-   `scripts/test_*.py`; record Caddy (pinned digest) and postgres; prove the tool
-   (check fails without the entry, passes with); all five checks green. Lands
-   **before** any stack change references the images (licensing.md: never add an
-   asset silently).
+   `scripts/check_docs.py` to validate it bidirectionally against the stack files
+   (active references only; first-party `localhost/lumenark-hub*` exempt), with
+   tests in `scripts/test_*.py`; record the images already referenced today
+   (`postgres:16`, `rust:1-bookworm`, `fedora:42`); prove the tool (check fails
+   without an entry, passes with); all five checks green. Lands **before** any stack
+   change references new images (licensing.md: never add an asset silently).
 2. **Slice 2 — stack:** `compose.yaml` + Quadlet gain the proxy service (pinned
    image, Caddyfile, certificate modes), host networking for Hub + proxy, Hub
    loopback-bound with `HUB_REQUIRE_TLS=1`, database loopback-published on the
-   configurable port (`HUB_DB_PUBLISH_PORT`, default 55432); documented bridge
-   variant for hosts without host networking; header comments.
+   configurable port (`HUB_DB_PUBLISH_PORT`, default 55433); documented bridge
+   variant for hosts without host networking; header comments; **Caddy recorded in
+   the Bundled assets table in this same PR** (record-with-reference, design §4).
 3. **Slice 3 — proof + docs:** live verification per §3 items 1–7 (including the
    bridge variant), `docs/deployment.md` rewrite (preserving the rate-limit note),
    `docs/feature-map.md` decision.

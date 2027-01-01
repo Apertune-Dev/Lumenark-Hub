@@ -4,10 +4,11 @@ Apply phase plan. Convention: each slice is an independently green PR (all five
 checks), PRs base `main`, merged in order. No implementation before this change is
 approved and ADR-014 is accepted (ADR-002). Owner decisions of 2027-01-01 are
 recorded in the proposal and ADR-014; the only open point left is the milestone
-number (proposal). Slice plan per design §6. Review round 1 (PR #84) findings are
-folded into these slices: the license-record tooling (design §4) lands before any
-stack change references the images, and the bridge variant gets a planned live proof
-(design §3 item 7).
+number (proposal). Slice plan per design §6. Review rounds 1–2 (PR #84) findings are
+folded into these slices: the license-record tooling (design §4) uses
+record-with-reference ordering so every slice stays green under the bidirectional
+rule, the bridge variant gets a planned live proof (design §3 item 7), and the db
+loopback port default avoids both the local-postgres and the AGENTS.md dev-db ports.
 
 ## Slice 1 — tooling & license record (design §4)
 
@@ -15,12 +16,18 @@ stack change references the images, and the bridge variant gets a planned live p
       assets referenced by the deployment stack (columns: asset, version/digest pin,
       license SPDX, obligations/notes)
 - [ ] `scripts/generate_notice.py` and/or `scripts/check_docs.py`: validate the
-      section — every image referenced in `compose.yaml`, `packaging/quadlet/`,
-      `Containerfile` appears in the table, and every row is referenced by the stack
+      section bidirectionally — every image actively referenced in `compose.yaml`,
+      `packaging/quadlet/`, `Containerfile` appears in the table, and every row is
+      actively referenced (commented-out references do not count); first-party
+      images built from this repo's own `Containerfile` (`localhost/lumenark-hub*`)
+      are exempt
 - [ ] Tests in `scripts/test_check_docs.py` / `scripts/test_generate_notice.py` for
       the new rule (per AGENTS.md: a wrong check is fixed with a test)
-- [ ] Record Caddy (pinned digest, Apache-2.0) and postgres in the section
-- [ ] Prove the tool for its job: the check FAILS without the entry, PASSES with it
+- [ ] Record the images already referenced today: `postgres:16`, `rust:1-bookworm`
+      (Containerfile builder), `fedora:42` (Containerfile runtime) — fixes the
+      pre-existing unrecorded gap; Caddy is recorded in slice 2, in the same PR that
+      references it (record-with-reference, design §4)
+- [ ] Prove the tool for its job: the check FAILS without an entry, PASSES with it
       (record both runs in the PR); independent review of the scripts change per
       AGENTS.md "done means proven"
 - [ ] All five checks green
@@ -31,11 +38,14 @@ stack change references the images, and the bridge variant gets a planned live p
       build — pin verified and recorded in the PR), Caddyfile mounted, certificate
       modes per design §2 (self-generated local-CA default, operator-provided via
       volume/env)
+- [ ] Record Caddy (pinned digest, Apache-2.0) in the "Bundled assets" table **in
+      this same PR** (record-with-reference, design §4)
 - [ ] `compose.yaml`: host networking for Hub + proxy (owner decision); Hub binds
       `127.0.0.1:8080` with `HUB_REQUIRE_TLS=1`; proxy binds 443 (80 only when public
       ACME certificates are used)
 - [ ] `compose.yaml`: database stays on the bridge network with its port published on
-      the configurable loopback port `HUB_DB_PUBLISH_PORT` (default 55432);
+      the configurable loopback port `HUB_DB_PUBLISH_PORT` (default 55433 — not 5432
+      local-postgres collision, not 55432 AGENTS.md dev-db collision);
       `HUB_DATABASE_URL` points at `127.0.0.1:$HUB_DB_PUBLISH_PORT`
 - [ ] Documented bridge variant for hosts without host networking (Hub port
       unpublished, `HUB_REQUIRE_TLS=0`) — compose override file or documented variant
