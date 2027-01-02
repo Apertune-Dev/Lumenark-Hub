@@ -1,0 +1,95 @@
+# Lumenark Hub — BRIDGE VARIANT of the compose stack (M12, ADR-014;
+# default-pq-tls-proxy slice 2) for hosts WITHOUT host networking, e.g.
+# podman machine on macOS/Windows.
+#
+#   podman compose -f compose.bridge.yaml up -d --build
+#   podman compose -f compose.bridge.yaml down
+#
+# This file is complete and independent of compose.yaml (the host-networking
+# default) so it works with any compose provider; keep the two in sync when
+# either changes. Differences from compose.yaml:
+#
+#   - hub and proxy run on the bridge network (no network_mode: host);
+#   - the hub port is NOT published — nothing off-host can reach the hub
+#     except through the TLS proxy (enforcement at the publishing boundary);
+#   - HUB_REQUIRE_TLS=0: through container NAT the hub sees the proxy's
+#     container IP, not real peer addresses, so the in-code 426 enforcement
+#     cannot see real peers in this variant (the verified topology-A
+#     limitation, ADR-014 decision 6);
+#   - the proxy reaches the hub over the container network
+#     (HUB_UPSTREAM=hub:8080) and is published on 443 (:80 only when public
+#     ACME certificates are used — see packaging/Caddyfile);
+#   - the database is not published at all: only the hub container reaches
+#     it over the bridge network.
+#
+# TLS is still terminated at the bundled Caddy proxy with a self-generated
+# local-CA certificate by default (install its root certificate on each
+# client — docs/deployment.md); the post-quantum key exchange
+# (X25519MLKEM768 preferred, classical fallback) is identical to the default
+# stack. Rate limiting behind the proxy: per-IP limits key on the TCP peer
+# address and X-Forwarded-For is ignored, so unauthenticated requests share
+# the proxy's bucket (HUB_RATE_LIMIT_PER_MIN); keyed requests are limited
+# per key.
+#
+# Host-port note: publishing 443 needs a privileged port — on Linux rootless
+# podman this fails while ip_unprivileged_port_start=1024 (use rootful
+# podman, raise the sysctl, or map an unprivileged host port, e.g.
+# "8443:443"); podman machine forwards it for you. Host-port conflicts are
+# the operator's concern.
+services:
+  db:
+    image: docker.io/library/postgres:16
+    environment:
+      POSTGRES_USER: hub
+      POSTGRES_PASSWORD: hub # CHANGE for any real deployment
+      POSTGRES_DB: lumenark_hub
+    volumes:
+      - db-data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U hub -d lumenark_hub"]
+      interval: 5s
+      timeout: 3s
+      retries: 12
+    # Not published: only the hub container reaches the database.
+
+  hub:
+    build:
+      context: .
+      dockerfile: Containerfile
+    # image: localhost/lumenark-hub:latest  # or a prebuilt image once published
+    environment:
+      HUB_DATABASE_URL: postgres://hub:hub@db:5432/lumenark_hub
+      HUB_BIND_ADDR: 0.0.0.0:8080
+      HUB_DATA_DIR: /data
+      HUB_REQUIRE_TLS: "0" # enforcement at the publishing boundary, see header
+      # HUB_RATE_LIMIT_PER_MIN: "10"
+      # HUB_MAX_RENDITION_BYTES: "10485760"
+      # HUB_MAX_FILE_RELAY_BYTES: "536870912"
+    volumes:
+      - hub-data:/data
+    depends_on:
+      db:
+        condition: service_healthy
+
+  proxy:
+    # Same pinned image as compose.yaml (Go 1.25.0 ≥ 1.24 → X25519MLKEM768
+    # by default); recorded in docs/dependencies.md (Bundled assets).
+    image: docker.io/library/caddy:2.10.2@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb
+    environment:
+      HUB_DOMAIN: ${HUB_DOMAIN:-localhost}
+      HUB_UPSTREAM: ${HUB_UPSTREAM:-hub:8080}
+    ports:
+      - "443:443"
+      # - "80:80"  # only when public ACME certificates are used
+    volumes:
+      - ./packaging/Caddyfile:/etc/caddy/Caddyfile:ro,Z
+      - caddy-data:/data
+      - caddy-config:/config
+    depends_on:
+      - hub
+
+volumes:
+  db-data:
+  hub-data:
+  caddy-data:
+  caddy-config:

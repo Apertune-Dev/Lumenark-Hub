@@ -1,7 +1,13 @@
-# Lumenark Hub PostgreSQL (M6 slice 4; mirrors the compose db service).
+# Lumenark Hub PostgreSQL (M12, ADR-014; mirrors the compose db service).
 # The hub unit Requires/After this unit; if the database is not yet
 # accepting connections the hub exits and systemd restarts it (Restart=always)
 # until the database is ready.
+#
+# The port is published on LOOPBACK ONLY (127.0.0.1:55433) so the
+# host-networked hub unit can reach it; PostgreSQL is never exposed on the
+# LAN. 55433 deliberately avoids a local PostgreSQL on 5432 and the
+# AGENTS.md dev database on 55432. To change the port, edit PublishPort
+# here AND HUB_DATABASE_URL in lumenark-hub.container together.
 [Unit]
 Description=Lumenark Hub PostgreSQL
 
@@ -13,11 +19,11 @@ Environment=POSTGRES_PASSWORD=hub
 Environment=POSTGRES_DB=lumenark_hub
 Volume=lumenark-hub-db:/var/lib/postgresql/data:Z
 Network=lumenark-hub.network
+PublishPort=127.0.0.1:55433:5432
 HealthCmd=pg_isready -U hub -d lumenark_hub
 HealthInterval=5s
 HealthTimeout=3s
 HealthRetries=12
-# Not published: only the hub container reaches the database.
 
 [Service]
 Restart=always

@@ -569,6 +569,17 @@ class BundledAssetsTests(unittest.TestCase):
         errors = check_docs.check_bundled_assets(self.root)
         self.assertTrue(any("pin" in e and "postgres" in e for e in errors), errors)
 
+    def test_compose_variant_files_are_scanned(self):
+        write(
+            self.root,
+            "compose.bridge.yaml",
+            "services:\n  proxy:\n    image: docker.io/library/caddy:2\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("caddy" in e and "compose.bridge.yaml" in e for e in errors), errors
+        )
+
     def test_run_checks_includes_bundled_assets(self):
         # run_checks needs the rest of a minimal valid repo around the root.
         write(self.root, "openspec/project.md", VALID_PROJECT_MD)

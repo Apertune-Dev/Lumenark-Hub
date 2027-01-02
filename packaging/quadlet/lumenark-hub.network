@@ -1,6 +1,10 @@
-# Lumenark Hub podman network (M6 slice 4; mirrors compose.yaml).
-# Install: copy this directory's units to ~/.config/containers/systemd/,
-# then: systemctl --user daemon-reload && systemctl --user start lumenark-hub.service
+# Lumenark Hub podman network (M12, ADR-014; mirrors compose.yaml).
+# Since ADR-014 only the database unit uses this bridge network; the hub and
+# the proxy run with Network=host (loopback proxy traffic passes
+# HUB_REQUIRE_TLS=1, direct connections keep real peer addresses).
+# Install: copy this directory's units AND packaging/Caddyfile to
+# ~/.config/containers/systemd/, then:
+#   systemctl --user daemon-reload && systemctl --user start lumenark-hub.service
 [Unit]
 Description=Lumenark Hub container network
 
