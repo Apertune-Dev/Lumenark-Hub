@@ -5,8 +5,10 @@ Finds broken local links, spec domains missing from their indexes, ADRs
 missing from the decisions index, specs that violate the OpenSpec
 Requirement/Scenario format, crate dependencies that violate the
 one-way direction, feature-map rows that name requirements or domains
-that do not exist, and — with --release-tag TAG — release tags that do
-not match the workspace version in Cargo.toml (docs/versioning.md).
+that do not exist, container images referenced by the deployment stack
+that are missing from the Bundled assets record (docs/dependencies.md),
+and — with --release-tag TAG — release tags that do not match the
+workspace version in Cargo.toml (docs/versioning.md).
 
 Run: python3 scripts/check_docs.py [--release-tag vX.Y.Z[-id]]
 """
@@ -192,6 +194,179 @@ def check_notice(root):
     return generate_notice.check(root)
 
 
+# --- Bundled assets: non-crate third-party images referenced by the stack ---
+
+BUNDLED_ASSETS_SECTION = "## Bundled assets"
+
+# First-party images built from this repo's own Containerfile are exempt:
+# their attributions come from the generated NOTICE inside the image
+# (default-pq-tls-proxy design §4).
+FIRST_PARTY_IMAGE_PREFIX = "localhost/lumenark-hub"
+
+
+def parse_bundled_assets(dependencies_md_text):
+    """Parse the '## Bundled assets' table of docs/dependencies.md.
+
+    Returns [ {asset, pin, license, notes} ]; a missing section means [].
+    """
+    section = dependencies_md_text.split(BUNDLED_ASSETS_SECTION, 1)
+    if len(section) < 2:
+        return []
+    body = section[1].split("\n## ", 1)[0]
+    rows = []
+    for line in body.splitlines():
+        line = line.strip()
+        if not line.startswith("|"):
+            continue
+        fields = [f.strip() for f in line.split("|")[1:-1]]
+        if len(fields) < 4:
+            continue
+        asset = fields[0].strip("`")
+        if asset in ("Asset", "") or set(asset) <= {"-"}:
+            continue  # header or separator row
+        rows.append(
+            {
+                "asset": asset,
+                "pin": fields[1].strip("`"),
+                "license": fields[2],
+                "notes": fields[3],
+            }
+        )
+    return rows
+
+
+def split_image_ref(ref):
+    """Split an image reference into (name, pin).
+
+    'docker.io/library/postgres:16' -> ('postgres', '16');
+    'caddy:2.10@sha256:abc' -> ('caddy', '2.10@sha256:abc');
+    'caddy@sha256:abc' -> ('caddy', 'sha256:abc');
+    'localhost/lumenark-hub:latest' -> ('localhost/lumenark-hub', 'latest').
+    The default registry (docker.io/) and the official-images library/
+    namespace are stripped so equivalent spellings compare equal.
+    """
+    ref = ref.strip()
+    name_tag, _, digest = ref.partition("@")
+    colon = name_tag.rfind(":")
+    if colon > name_tag.rfind("/"):
+        name, tag = name_tag[:colon], name_tag[colon + 1 :]
+    else:
+        name, tag = name_tag, ""
+    if name.startswith("docker.io/"):
+        name = name[len("docker.io/") :]
+    if name.startswith("library/"):
+        name = name[len("library/") :]
+    pin = tag + ("@" + digest if tag and digest else digest)
+    return name, pin
+
+
+def _is_first_party_image(name):
+    return name.startswith(FIRST_PARTY_IMAGE_PREFIX)
+
+
+def _active_lines(text):
+    """Non-empty, non-comment lines (commented-out references do not count)."""
+    for line in text.splitlines():
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#"):
+            yield line
+
+
+def referenced_stack_images(root):
+    """Images actively referenced in compose.yaml, Containerfile, packaging/quadlet/.
+
+    Returns a list of (source, name, pin) with normalized names. First-party
+    images (localhost/lumenark-hub*, built from this repo's own Containerfile)
+    and 'scratch' are excluded.
+    """
+    refs = []
+
+    def add(source, raw):
+        name, pin = split_image_ref(raw)
+        if name == "scratch" or _is_first_party_image(name):
+            return
+        refs.append((source, name, pin))
+
+    compose = os.path.join(root, "compose.yaml")
+    if os.path.exists(compose):
+        for line in _active_lines(_read(compose)):
+            m = re.match(r"\s*image:\s*([^\s#]+)", line)
+            if m:
+                add("compose.yaml", m.group(1))
+
+    containerfile = os.path.join(root, "Containerfile")
+    if os.path.exists(containerfile):
+        aliases = set()
+        for line in _active_lines(_read(containerfile)):
+            m = re.match(
+                r"\s*FROM\s+(?:--platform=\S+\s+)?(\S+)(?:\s+AS\s+(\S+))?",
+                line,
+                re.IGNORECASE,
+            )
+            if not m:
+                continue
+            ref, alias = m.group(1), m.group(2)
+            if ref not in aliases:
+                add("Containerfile", ref)
+            if alias:
+                aliases.add(alias)
+
+    quadlet = os.path.join(root, "packaging", "quadlet")
+    if os.path.isdir(quadlet):
+        for fname in sorted(os.listdir(quadlet)):
+            if not fname.endswith(".container"):
+                continue
+            source = f"packaging/quadlet/{fname}"
+            for line in _active_lines(_read(os.path.join(quadlet, fname))):
+                m = re.match(r"\s*Image=(\S+)", line)
+                if m:
+                    add(source, m.group(1))
+    return refs
+
+
+def check_bundled_assets(root):
+    """Bundled assets record vs. actively referenced stack images, both ways.
+
+    Every image actively referenced in compose.yaml, packaging/quadlet/, or
+    Containerfile must appear in the '## Bundled assets' table of
+    docs/dependencies.md with a matching version/digest pin, and every table
+    row must be actively referenced (commented-out references do not count).
+    Skipped when the root has no docs/dependencies.md (temp test roots).
+    """
+    deps_path = os.path.join(root, "docs", "dependencies.md")
+    if not os.path.exists(deps_path):
+        return []
+    recorded = {}
+    for row in parse_bundled_assets(_read(deps_path)):
+        name, _pin = split_image_ref(row["asset"])
+        recorded[name] = row["pin"].lstrip("@:")
+    errors = []
+    referenced = referenced_stack_images(root)
+    referenced_names = {name for _source, name, _pin in referenced}
+    for source, name, pin in referenced:
+        if name not in recorded:
+            errors.append(
+                f"image '{name}' referenced in {source} is not in the Bundled "
+                "assets table of docs/dependencies.md — review and record it "
+                "(licensing.md: never add an asset silently)"
+            )
+        elif recorded[name] != pin:
+            errors.append(
+                f"Bundled assets records '{name}' pin '{recorded[name]}' but "
+                f"{source} references pin '{pin}' — re-verify the license and "
+                "update docs/dependencies.md"
+            )
+    for name in sorted(set(recorded) - referenced_names):
+        if _is_first_party_image(name):
+            continue
+        errors.append(
+            f"Bundled assets row '{name}' is not actively referenced by "
+            "compose.yaml, packaging/quadlet/, or Containerfile — remove the "
+            "row or restore the reference"
+        )
+    return errors
+
+
 def workspace_version(root):
     """Version from the [workspace.package] table of the root Cargo.toml.
 
@@ -307,6 +482,7 @@ def run_checks(root, release_tag=None):
     errors += check_spec_format(root)
     errors += check_dependency_direction(root)
     errors += check_feature_map(root)
+    errors += check_bundled_assets(root)
     errors += check_notice(root)
     if release_tag is not None:
         errors += check_release_tag(root, release_tag)
@@ -333,7 +509,8 @@ def main(argv=None):
         return 1
     print(
         "Docs check passed: links, spec domains, ADR index, spec format, "
-        "dependency direction, feature map, and NOTICE are consistent."
+        "dependency direction, feature map, bundled assets, and NOTICE are "
+        "consistent."
         + (
             f" Release tag {args.release_tag} matches the workspace version."
             if args.release_tag
