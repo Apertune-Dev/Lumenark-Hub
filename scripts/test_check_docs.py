@@ -288,6 +288,36 @@ Image=docker.io/library/postgres:16
 """
 
 
+class SplitImageRefTests(unittest.TestCase):
+    """Image-reference normalization (CodeQL fix: segment equality, not
+    substring stripping — these cases pin the exact expected behavior)."""
+
+    def test_normalization_cases(self):
+        cases = [
+            ("docker.io/library/postgres:16", ("postgres", "16")),
+            ("docker.io/postgres:16", ("postgres", "16")),
+            ("library/postgres:16", ("postgres", "16")),
+            ("postgres:16", ("postgres", "16")),
+            ("postgres", ("postgres", "")),
+            # A bare registry/namespace name without a path is not stripped.
+            ("docker.io", ("docker.io", "")),
+            ("library", ("library", "")),
+            # Lookalike prefixes must NOT be stripped (segment equality).
+            ("docker.io.evil.example/postgres:16", ("docker.io.evil.example/postgres", "16")),
+            ("librarything/postgres:16", ("librarything/postgres", "16")),
+            # First-party and port-qualified registries are preserved.
+            ("localhost/lumenark-hub:latest", ("localhost/lumenark-hub", "latest")),
+            ("localhost:5000/foo:1", ("localhost:5000/foo", "1")),
+            # Digests.
+            ("caddy:2.10@sha256:abc", ("caddy", "2.10@sha256:abc")),
+            ("caddy@sha256:abc", ("caddy", "sha256:abc")),
+            ("docker.io/library/caddy:2.10@sha256:abc", ("caddy", "2.10@sha256:abc")),
+        ]
+        for ref, expected in cases:
+            with self.subTest(ref=ref):
+                self.assertEqual(check_docs.split_image_ref(ref), expected)
+
+
 class BundledAssetsTests(unittest.TestCase):
     """The Bundled assets record vs. actively referenced stack images."""
 

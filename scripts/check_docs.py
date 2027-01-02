@@ -253,8 +253,8 @@ def split_image_ref(ref):
     'caddy:2.10@sha256:abc' -> ('caddy', '2.10@sha256:abc');
     'caddy@sha256:abc' -> ('caddy', 'sha256:abc');
     'localhost/lumenark-hub:latest' -> ('localhost/lumenark-hub', 'latest').
-    The default registry (docker.io/) and the official-images library/
-    namespace are stripped so equivalent spellings compare equal.
+    The default registry (docker.io) and the official-images library
+    namespace are dropped so equivalent spellings compare equal.
     """
     ref = ref.strip()
     name_tag, _, digest = ref.partition("@")
@@ -263,10 +263,17 @@ def split_image_ref(ref):
         name, tag = name_tag[:colon], name_tag[colon + 1 :]
     else:
         name, tag = name_tag, ""
-    if name.startswith("docker.io/"):
-        name = name[len("docker.io/") :]
-    if name.startswith("library/"):
-        name = name[len("library/") :]
+    # Drop the default registry / official-images namespace by comparing
+    # whole path segments, not by stripping a URL substring: image
+    # references are not URLs, and segment equality cannot be bypassed by
+    # a lookalike prefix (CodeQL py/incomplete-url-substring-sanitization
+    # flags startswith-and-slice sanitization).
+    segments = name.split("/")
+    if len(segments) > 1 and segments[0] == "docker.io":
+        segments = segments[1:]
+    if len(segments) > 1 and segments[0] == "library":
+        segments = segments[1:]
+    name = "/".join(segments)
     pin = tag + ("@" + digest if tag and digest else digest)
     return name, pin
 
