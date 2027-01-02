@@ -12,25 +12,25 @@ local-postgres and the AGENTS.md dev-db ports.
 
 ## Slice 1 — tooling & license record (design §4)
 
-- [ ] `docs/dependencies.md`: new "Bundled assets" section for non-crate third-party
+- [x] `docs/dependencies.md`: new "Bundled assets" section for non-crate third-party
       assets referenced by the deployment stack (columns: asset, version/digest pin,
       license SPDX, obligations/notes)
-- [ ] `scripts/generate_notice.py` and/or `scripts/check_docs.py`: validate the
+- [x] `scripts/generate_notice.py` and/or `scripts/check_docs.py`: validate the
       section bidirectionally — every image actively referenced in `compose.yaml`,
       `packaging/quadlet/`, `Containerfile` appears in the table, and every row is
       actively referenced (commented-out references do not count); first-party
       images built from this repo's own `Containerfile` (`localhost/lumenark-hub*`)
       are exempt
-- [ ] Tests in `scripts/test_check_docs.py` / `scripts/test_generate_notice.py` for
+- [x] Tests in `scripts/test_check_docs.py` / `scripts/test_generate_notice.py` for
       the new rule (per AGENTS.md: a wrong check is fixed with a test)
-- [ ] Record the images already referenced today: `postgres:16`, `rust:1-bookworm`
+- [x] Record the images already referenced today: `postgres:16`, `rust:1-bookworm`
       (Containerfile builder), `fedora:42` (Containerfile runtime) — fixes the
       pre-existing unrecorded gap; Caddy is recorded in slice 2, in the same PR that
       references it (record-with-reference, design §4)
-- [ ] Prove the tool for its job: the check FAILS without an entry, PASSES with it
+- [x] Prove the tool for its job: the check FAILS without an entry, PASSES with it
       (record both runs in the PR); independent review of the scripts change per
       AGENTS.md "done means proven"
-- [ ] All five checks green
+- [x] All five checks green
 
 ## Slice 2 — stack: bundled TLS proxy in compose + Quadlet (design §1, §2)
 

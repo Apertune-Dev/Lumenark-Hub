@@ -10,7 +10,8 @@ dependency, bundle an asset, change the packaging, or release.
 - **Review two things separately** for every dependency and bundled asset: whether works
   made with it can be used and sold commercially, and whether the software itself can be
   redistributed. Record the authoritative source, license, attribution, and obligations in
-  `docs/dependencies.md` (to be created with the first implementation change).
+  `docs/dependencies.md` (crates in the Approved table, deployment-stack images in the
+  Bundled assets table, which `scripts/check_docs.py` validates against the stack files).
 - **Keep all upstream notices:** NOTICE, patent, copyright, font, and other attributions.
   Apache-2.0 does not make them optional. Check each component instead of assuming that it
   needs none.

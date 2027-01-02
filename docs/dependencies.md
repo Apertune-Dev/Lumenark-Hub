@@ -1,17 +1,21 @@
 # Dependencies and License Review
 
-Authoritative record of third-party crates approved for use in Lumenark Hub, per
-[licensing.md](licensing.md). Licenses were verified on 2026-12-27 against the
+Authoritative record of third-party crates and bundled assets approved for use
+in Lumenark Hub, per [licensing.md](licensing.md). Crate licenses were verified
+on 2026-12-27 against the
 published crate manifests (the `.crate` files served by crates.io /
 static.crates.io), not assumed. `Cargo.lock` is committed and is the resolved
 truth at build time.
 
 Standing rules (from licensing.md): review commercial use and redistribution
-separately; keep all upstream notices; never add a dependency silently; a person
+separately; keep all upstream notices; never add a dependency or asset
+silently; a person
 reviews anything with source, share-alike, patent, font, or data obligations. The
 `NOTICE` generator (`scripts/generate_notice.py`, M6 slice 3) reads this file's
 Approved table plus `Cargo.toml`/`Cargo.lock` — keep the recorded versions in sync
-with the lockfile or the docs check fails.
+with the lockfile or the docs check fails. The Bundled assets table below is
+validated bidirectionally by `scripts/check_docs.py` against the images actively
+referenced in `compose.yaml`, `packaging/quadlet/`, and `Containerfile`.
 
 ## Approved
 
@@ -32,6 +36,26 @@ with the lockfile or the docs check fails.
 | tower | 0.5.3 | MIT | Dev-dependency only: HTTP tests via `tower::ServiceExt::oneshot` (api crate). |
 | maud | 0.28.0 | MIT OR Apache-2.0 | Compile-time HTML templates for the gallery (ADR-009, M2 slice 3); license verified 2026-12-27 against the published `.crate` manifest. Brings `maud_macros` 0.28.0 (MIT OR Apache-2.0, manifest-verified) and `itoa` (already present transitively via serde_json); optional web-framework integrations not enabled. |
 | tokio-stream | 0.1.19 | MIT | Stream adapters (`ReceiverStream`, `StreamExt`) for the change-notifications SSE channel. Already in the resolved graph transitively via sqlx — declaring it direct changes nothing about what is distributed. License verified 2026-12-27 via the crates.io API. |
+
+## Bundled assets
+
+Non-crate third-party assets (container images) referenced by the deployment
+stack. `scripts/check_docs.py` validates this table **bidirectionally** against
+`compose.yaml`, `packaging/quadlet/`, and `Containerfile`: every actively
+referenced image must appear here with a matching pin, and every row must be
+actively referenced (commented-out references do not count). The pin cell must
+match the tag/digest exactly as referenced. First-party images built from this
+repo's own `Containerfile` (`localhost/lumenark-hub*`) are exempt — their
+attributions come from the generated `NOTICE` inside the image. Record an image
+in the same change that first references it (licensing.md: never add an asset
+silently); licenses verified 2027-01-01 against the upstream projects, not
+assumed.
+
+| Asset | Version/digest pin | License (SPDX) | Obligations / notes |
+|---|---|---|---|
+| `docker.io/library/postgres` | `16` | PostgreSQL | Official Docker Library image (docker-library/postgres, PostgreSQL License — verified 2027-01-01 against the upstream LICENSE). Referenced by the compose `db` service and the Quadlet db unit. Carries the PostgreSQL server (PostgreSQL License) plus a Debian userland whose packages keep their own licenses. |
+| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | Official Rust image (rust-lang/docker-rust, dual-licensed MIT OR Apache-2.0 — verified 2027-01-01 against the upstream repository). Containerfile builder stage only; not shipped in the runtime image. Debian bookworm userland packages keep their own licenses. |
+| `docker.io/library/fedora` | `42` | MIT | Official Fedora image, Containerfile runtime stage (ships in the Hub image). The Fedora Linux compilation is MIT-licensed; each package inside keeps its own license — see the Fedora Linux license page (docs.fedoraproject.org/en-US/legal/fedora-linux-license/), verified 2027-01-01. |
 
 ## Removed
 
