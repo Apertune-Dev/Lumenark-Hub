@@ -1,6 +1,6 @@
 # ADR-014: Post-quantum TLS in the default container stack
 
-- **Status:** Proposed (takes effect on owner approval)
+- **Status:** Accepted (owner approval recorded 2027-01-01)
 - **Deciders:** Project owner
 - **Date:** 2027-01-01
 - **Amends:** the "operators are responsible for TLS certificates" consequence of
