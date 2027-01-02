@@ -442,7 +442,102 @@ class BundledAssetsTests(unittest.TestCase):
         self.assertTrue(any("not in the Bundled assets" in e for e in errors), errors)
 
     def test_parse_bundled_assets_missing_section_is_empty(self):
-        self.assertEqual(check_docs.parse_bundled_assets("# Deps\n\n## Approved\n"), [])
+        self.assertEqual(
+            check_docs.parse_bundled_assets("# Deps\n\n## Approved\n"), ([], [])
+        )
+
+    def test_malformed_row_fails_loudly(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |",
+                "| `docker.io/library/fedora` | `42` | MIT |",
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("malformed Bundled assets row" in e for e in errors), errors)
+        # The malformed fedora row must not hide the unrecorded reference.
+        self.assertTrue(
+            any("fedora" in e and "not in the Bundled assets" in e for e in errors),
+            errors,
+        )
+
+    def test_duplicate_row_fails_loudly(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "\n## Removed",
+                "\n| `docker.io/library/postgres` | `16` | PostgreSQL | duplicate. |\n\n## Removed",
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("duplicate Bundled assets row" in e for e in errors), errors
+        )
+
+    def test_copy_from_external_image_is_scanned(self):
+        write(
+            self.root,
+            "Containerfile",
+            CONTAINERFILE + "COPY --from=docker.io/library/busybox:1 /bin/sh /bin/sh\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("busybox" in e and "Containerfile" in e for e in errors), errors
+        )
+        # ...but a COPY --from of a stage alias defined above is not an image.
+        self.assertEqual(
+            check_docs.referenced_stack_images(self.root),
+            [
+                ("compose.yaml", "postgres", "16"),
+                ("Containerfile", "rust", "1-bookworm"),
+                ("Containerfile", "fedora", "42"),
+                ("Containerfile", "busybox", "1"),
+                ("packaging/quadlet/lumenark-hub-db.container", "postgres", "16"),
+            ],
+        )
+
+    def test_quoted_image_value_is_unquoted(self):
+        write(
+            self.root,
+            "compose.yaml",
+            'services:\n  db:\n    image: "docker.io/library/postgres:16"\n',
+        )
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_pin_match_is_strict(self):
+        # A recorded pin must match exactly as referenced; a leading "@"
+        # in the cell does not match a digest-only reference's pin.
+        write(self.root, "compose.yaml", "services:\n  db:\n    image: postgres@sha256:abc\n")
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/postgres` | `16` | PostgreSQL | db image. |",
+                "| `docker.io/library/postgres` | `@sha256:abc` | PostgreSQL | db image. |",
+            ).replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("pin" in e and "postgres" in e for e in errors), errors)
 
     def test_run_checks_includes_bundled_assets(self):
         # run_checks needs the rest of a minimal valid repo around the root.

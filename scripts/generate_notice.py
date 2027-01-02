@@ -4,6 +4,9 @@
 Inputs:
   - docs/dependencies.md — the curated, license-verified record; only the
     "## Approved" table is used (Removed / Evaluated rows must not appear).
+    The "## Bundled assets" section (container images) is validated by
+    scripts/check_docs.py, not read here: images carry their own licenses
+    inside the image.
   - Cargo.toml — [workspace.dependencies], the direct third-party crates.
   - Cargo.lock — the resolved graph; the exact versions NOTICE lists.
 

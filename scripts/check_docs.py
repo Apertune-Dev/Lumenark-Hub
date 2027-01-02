@@ -207,23 +207,34 @@ FIRST_PARTY_IMAGE_PREFIX = "localhost/lumenark-hub"
 def parse_bundled_assets(dependencies_md_text):
     """Parse the '## Bundled assets' table of docs/dependencies.md.
 
-    Returns [ {asset, pin, license, notes} ]; a missing section means [].
+    Returns (rows, errors): rows is [ {asset, pin, license, notes} ], errors
+    lists malformed rows (fewer than four cells or an empty asset) and
+    duplicate assets — a malformed row must not silently hide an unrecorded
+    image. A missing section means ([], []).
     """
     section = dependencies_md_text.split(BUNDLED_ASSETS_SECTION, 1)
     if len(section) < 2:
-        return []
+        return [], []
     body = section[1].split("\n## ", 1)[0]
     rows = []
+    errors = []
+    seen = set()
     for line in body.splitlines():
         line = line.strip()
         if not line.startswith("|"):
             continue
         fields = [f.strip() for f in line.split("|")[1:-1]]
-        if len(fields) < 4:
-            continue
-        asset = fields[0].strip("`")
-        if asset in ("Asset", "") or set(asset) <= {"-"}:
+        asset = fields[0].strip("`") if fields else ""
+        if asset == "Asset" or (asset and set(asset) <= {"-"}):
             continue  # header or separator row
+        if len(fields) < 4 or not asset:
+            errors.append(f"malformed Bundled assets row: {line!r}")
+            continue
+        name, _pin = split_image_ref(asset)
+        if name in seen:
+            errors.append(f"duplicate Bundled assets row for '{name}'")
+            continue
+        seen.add(name)
         rows.append(
             {
                 "asset": asset,
@@ -232,7 +243,7 @@ def parse_bundled_assets(dependencies_md_text):
                 "notes": fields[3],
             }
         )
-    return rows
+    return rows, errors
 
 
 def split_image_ref(ref):
@@ -282,7 +293,7 @@ def referenced_stack_images(root):
     refs = []
 
     def add(source, raw):
-        name, pin = split_image_ref(raw)
+        name, pin = split_image_ref(raw.strip().strip("\"'"))
         if name == "scratch" or _is_first_party_image(name):
             return
         refs.append((source, name, pin))
@@ -303,13 +314,19 @@ def referenced_stack_images(root):
                 line,
                 re.IGNORECASE,
             )
-            if not m:
+            if m:
+                ref, alias = m.group(1), m.group(2)
+                if ref not in aliases:
+                    add("Containerfile", ref)
+                if alias:
+                    aliases.add(alias)
                 continue
-            ref, alias = m.group(1), m.group(2)
-            if ref not in aliases:
-                add("Containerfile", ref)
-            if alias:
-                aliases.add(alias)
+            # COPY --from=<ref>: a stage alias defined above is not an image;
+            # anything else is an external image reference and must be recorded.
+            if re.match(r"\s*COPY\b", line, re.IGNORECASE):
+                m = re.search(r"--from=(\S+)", line)
+                if m and m.group(1) not in aliases:
+                    add("Containerfile", m.group(1))
 
     quadlet = os.path.join(root, "packaging", "quadlet")
     if os.path.isdir(quadlet):
@@ -328,19 +345,21 @@ def check_bundled_assets(root):
     """Bundled assets record vs. actively referenced stack images, both ways.
 
     Every image actively referenced in compose.yaml, packaging/quadlet/, or
-    Containerfile must appear in the '## Bundled assets' table of
-    docs/dependencies.md with a matching version/digest pin, and every table
-    row must be actively referenced (commented-out references do not count).
-    Skipped when the root has no docs/dependencies.md (temp test roots).
+    Containerfile (including external images pulled via COPY --from) must
+    appear in the '## Bundled assets' table of docs/dependencies.md with a
+    matching version/digest pin, and every table row must be actively
+    referenced (commented-out references do not count). Malformed or duplicate
+    table rows are errors. Skipped when the root has no docs/dependencies.md
+    (temp test roots).
     """
     deps_path = os.path.join(root, "docs", "dependencies.md")
     if not os.path.exists(deps_path):
         return []
+    rows, errors = parse_bundled_assets(_read(deps_path))
     recorded = {}
-    for row in parse_bundled_assets(_read(deps_path)):
+    for row in rows:
         name, _pin = split_image_ref(row["asset"])
-        recorded[name] = row["pin"].lstrip("@:")
-    errors = []
+        recorded[name] = row["pin"]
     referenced = referenced_stack_images(root)
     referenced_names = {name for _source, name, _pin in referenced}
     for source, name, pin in referenced:
