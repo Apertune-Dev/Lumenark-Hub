@@ -14,7 +14,7 @@ the row.
 | Enroll the first owner | The enrollment flow of a Lumenark app against a fresh Hub | A recovery code shown once, and the owner key accepted on every request | `identity`: Owner Enrollment, API Key Generation, Request Authentication |
 | Pair another application | A pairing code created in the owner's app | The new key listed under `GET /api/v1/keys`, and the code useless a second time | `identity`: Device Pairing, Pairing Code Security |
 | Recover a lost owner key | The recovery flow with the recovery code | All old keys revoked, a new key and a new recovery code | `identity`: Owner Key Recovery, Recovery Code Rotation, Key Revocation |
-| Install and operate the Hub | A container, package, or bare-metal install per [deployment.md](deployment.md) | `GET /api/v1/version` answers, and remote plain-HTTP peers are refused | `platform`: Self-Hosted Deployment Modes, TLS for Remote Connections, Versioned API, Rust Backend, PostgreSQL Storage |
+| Install and operate the Hub | A container, package, or bare-metal install per [deployment.md](deployment.md) | `GET /api/v1/version` answers over HTTPS through the bundled TLS proxy (default stack), and remote plain-HTTP peers are refused | `platform`: Self-Hosted Deployment Modes, TLS for Remote Connections, Versioned API, Rust Backend, PostgreSQL Storage |
 | Restore from a backup | The procedure in [backup-restore.md](backup-restore.md) | Galleries, shares, and projects as they were at the backup | `platform`: Backup and Restore Documentation |
 
 ## Share photos

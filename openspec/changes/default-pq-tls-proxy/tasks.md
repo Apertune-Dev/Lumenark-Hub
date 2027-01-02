@@ -56,7 +56,7 @@ local-postgres and the AGENTS.md dev-db ports.
 
 ## Slice 3 — proof + docs (design §3, §5)
 
-- [ ] Live verification against the running default stack, results recorded in the PR
+- [x] Live verification against the running default stack, results recorded in the PR
       (design §3 items 1–6): PQ handshake negotiates X25519MLKEM768 (PQ-capable
       probe); classical-only client falls back and connects; self-generated local-CA
       certificate served when none provided; version/health/gallery requests through
@@ -64,17 +64,26 @@ local-postgres and the AGENTS.md dev-db ports.
       `HUB_REQUIRE_TLS=1` enforcement confirmed (loopback passes, direct remote plain
       HTTP → 426 when the Hub is bound wider, TCP-refused at the default loopback
       bind)
-- [ ] Bridge variant exercised live (design §3 item 7): stack starts, gallery
+- [x] Bridge variant exercised live (design §3 item 7): stack starts, gallery
       reachable over HTTPS through the proxy, Hub port refused from off-host —
       proves the "Host without host networking" spec scenario
-- [ ] `docs/deployment.md`: TLS section rewritten (host-network default topology,
+- [x] `docs/deployment.md`: TLS section rewritten (host-network default topology,
       bridge variant, certificate modes and trust instructions, verification commands,
       host-port-conflict note incl. the configurable db port, operator-responsibility
       statement); **preserves today's rate-limit-buckets note**; bare-metal section
       keeps a PQ-capable example and states the choice is the operator's
-- [ ] `docs/feature-map.md` updated if a user-visible row changed (decide during
+- [x] `docs/feature-map.md` updated if a user-visible row changed (decide during
       implementation)
-- [ ] All five checks green
+- [x] All five checks green
+
+Quadlet live try (slice-2 review finding 2): attempted 2027-01-02 via a
+private `systemd --user` manager — unsafe in this environment (the private
+manager socket-activated duplicate session daemons; all cleaned up, the
+owner's real session untouched). The Quadlet half of the "Run as a
+container" scenario is therefore proven by `quadlet --dryrun` (all four
+units generate the correct podman commands) plus the live compose half; a
+live run on the owner's real user manager remains possible with their
+explicit authorization.
 
 ## Slice 4 — finale
 
