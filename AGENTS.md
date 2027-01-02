@@ -84,11 +84,12 @@ python3 -m unittest discover -s scripts -p 'test_*.py' -v
 The Rust checks mirror Lumenark. The Python checks find broken links, spec domains
 missing from their indexes, ADRs missing from the decisions index, specs that violate
 the OpenSpec Requirement/Scenario format, crate dependencies that violate the
-one-way direction (M1 design §1), and — when run with `--release-tag` by the release
-gate — release tags that do not match the workspace version in `Cargo.toml`
-(docs/versioning.md). If a check is wrong about something, fix it with a test in
-`scripts/test_check_docs.py`. While working, test one crate with
-`cargo test -p <crate>`.
+one-way direction (M1 design §1), container images referenced by the deployment stack
+that are missing from the Bundled assets record (`docs/dependencies.md`), and — when
+run with `--release-tag` by the release gate — release tags that do not match the
+workspace version in `Cargo.toml` (docs/versioning.md). If a check is wrong about
+something, fix it with a test in `scripts/test_check_docs.py`. While working, test one
+crate with `cargo test -p <crate>`.
 
 Database slices need a dev PostgreSQL (CI provides one as a service):
 

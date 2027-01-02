@@ -247,5 +247,345 @@ class DocsCheckTests(unittest.TestCase):
         self.assertTrue(any("needs requirements like" in e for e in errors), errors)
 
 
+DEPS_MD_WITH_ASSETS = """# Dependencies and License Review
+
+## Approved
+
+| Crate | Version verified | License (SPDX) | Obligations / notes |
+|---|---|---|---|
+| axum | 0.8.9 | MIT | Permissive. |
+
+## Bundled assets
+
+| Asset | Version/digest pin | License (SPDX) | Obligations / notes |
+|---|---|---|---|
+| `docker.io/library/postgres` | `16` | PostgreSQL | db image. |
+| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |
+| `docker.io/library/fedora` | `42` | MIT | runtime. |
+
+## Removed
+
+| Crate | Version | License | Reason |
+|---|---|---|---|
+| oldcrate | 1.0.0 | MIT | Removed in a past milestone. |
+"""
+
+COMPOSE_YAML = """services:
+  db:
+    image: docker.io/library/postgres:16
+  hub:
+    build: .
+    # image: localhost/lumenark-hub:latest  # commented out: does not count
+"""
+
+CONTAINERFILE = """FROM docker.io/library/rust:1-bookworm AS builder
+FROM docker.io/library/fedora:42
+COPY --from=builder /build/out /usr/local/bin/app
+"""
+
+QUADLET_DB = """[Container]
+Image=docker.io/library/postgres:16
+"""
+
+
+class SplitImageRefTests(unittest.TestCase):
+    """Image-reference normalization (CodeQL fix: segment equality, not
+    substring stripping — these cases pin the exact expected behavior)."""
+
+    def test_normalization_cases(self):
+        cases = [
+            ("docker.io/library/postgres:16", ("postgres", "16")),
+            ("docker.io/postgres:16", ("postgres", "16")),
+            ("library/postgres:16", ("postgres", "16")),
+            ("postgres:16", ("postgres", "16")),
+            ("postgres", ("postgres", "")),
+            # A bare registry/namespace name without a path is not stripped.
+            ("docker.io", ("docker.io", "")),
+            ("library", ("library", "")),
+            # Lookalike prefixes must NOT be stripped (segment equality).
+            ("docker.io.evil.example/postgres:16", ("docker.io.evil.example/postgres", "16")),
+            ("librarything/postgres:16", ("librarything/postgres", "16")),
+            # First-party and port-qualified registries are preserved.
+            ("localhost/lumenark-hub:latest", ("localhost/lumenark-hub", "latest")),
+            ("localhost:5000/foo:1", ("localhost:5000/foo", "1")),
+            # Digests.
+            ("caddy:2.10@sha256:abc", ("caddy", "2.10@sha256:abc")),
+            ("caddy@sha256:abc", ("caddy", "sha256:abc")),
+            ("docker.io/library/caddy:2.10@sha256:abc", ("caddy", "2.10@sha256:abc")),
+        ]
+        for ref, expected in cases:
+            with self.subTest(ref=ref):
+                self.assertEqual(check_docs.split_image_ref(ref), expected)
+
+
+class BundledAssetsTests(unittest.TestCase):
+    """The Bundled assets record vs. actively referenced stack images."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        write(self.root, "docs/dependencies.md", DEPS_MD_WITH_ASSETS)
+        write(self.root, "compose.yaml", COMPOSE_YAML)
+        write(self.root, "Containerfile", CONTAINERFILE)
+        write(self.root, "packaging/quadlet/lumenark-hub-db.container", QUADLET_DB)
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_valid_stack_passes(self):
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_unrecorded_reference_fails(self):
+        write(
+            self.root,
+            "compose.yaml",
+            COMPOSE_YAML + "  proxy:\n    image: docker.io/library/caddy:2\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("caddy" in e and "compose.yaml" in e for e in errors), errors
+        )
+
+    def test_unreferenced_row_fails(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "\n## Removed",
+                "\n| `docker.io/library/caddy` | `2` | Apache-2.0 | bogus. |\n\n## Removed",
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("not actively referenced" in e for e in errors), errors)
+
+    def test_commented_out_reference_does_not_count(self):
+        # A commented-out image with no rows at all: no error.
+        write(
+            self.root,
+            "compose.yaml",
+            "services:\n  db:\n    # image: docker.io/library/caddy:2\n",
+        )
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.split("## Bundled assets", 1)[0]
+            + "## Bundled assets\n\n## Removed\n",
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+        # The same commented-out image WITH a row: the row is unreferenced.
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.split("## Bundled assets", 1)[0]
+            + "## Bundled assets\n\n| Asset | Version/digest pin | License (SPDX) | Obligations / notes |\n"
+            + "|---|---|---|---|\n"
+            + "| `docker.io/library/caddy` | `2` | Apache-2.0 | bogus. |\n\n## Removed\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("not actively referenced" in e for e in errors), errors)
+
+    def test_first_party_image_exempt(self):
+        write(
+            self.root,
+            "compose.yaml",
+            COMPOSE_YAML + "  hub:\n    image: localhost/lumenark-hub:latest\n",
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_pin_mismatch_fails(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/postgres` | `16` |", "| `docker.io/library/postgres` | `15` |"
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("postgres" in e and "15" in e and "16" in e for e in errors), errors
+        )
+
+    def test_short_and_full_names_normalize_equal(self):
+        write(self.root, "compose.yaml", "services:\n  db:\n    image: postgres:16\n")
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_containerfile_stage_alias_and_scratch_are_not_images(self):
+        write(
+            self.root,
+            "Containerfile",
+            "FROM docker.io/library/rust:1-bookworm AS builder\n"
+            "FROM builder\n"
+            "FROM scratch\n"
+            "COPY --from=builder /x /y\n",
+        )
+        write(self.root, "compose.yaml", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/postgres` | `16` | PostgreSQL | db image. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_quadlet_image_is_scanned(self):
+        # postgres referenced only from the Quadlet unit still counts.
+        write(self.root, "compose.yaml", "")
+        write(self.root, "Containerfile", "")
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("not actively referenced" in e for e in errors), errors)
+
+    def test_missing_section_fails_when_images_are_referenced(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.split("## Bundled assets", 1)[0] + "\n## Removed\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("not in the Bundled assets" in e for e in errors), errors)
+
+    def test_parse_bundled_assets_missing_section_is_empty(self):
+        self.assertEqual(
+            check_docs.parse_bundled_assets("# Deps\n\n## Approved\n"), ([], [])
+        )
+
+    def test_malformed_row_fails_loudly(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |",
+                "| `docker.io/library/fedora` | `42` | MIT |",
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("malformed Bundled assets row" in e for e in errors), errors)
+        # The malformed fedora row must not hide the unrecorded reference.
+        self.assertTrue(
+            any("fedora" in e and "not in the Bundled assets" in e for e in errors),
+            errors,
+        )
+
+    def test_duplicate_row_fails_loudly(self):
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "\n## Removed",
+                "\n| `docker.io/library/postgres` | `16` | PostgreSQL | duplicate. |\n\n## Removed",
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("duplicate Bundled assets row" in e for e in errors), errors
+        )
+
+    def test_copy_from_external_image_is_scanned(self):
+        write(
+            self.root,
+            "Containerfile",
+            CONTAINERFILE + "COPY --from=docker.io/library/busybox:1 /bin/sh /bin/sh\n",
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(
+            any("busybox" in e and "Containerfile" in e for e in errors), errors
+        )
+        # ...but a COPY --from of a stage alias defined above is not an image.
+        self.assertEqual(
+            check_docs.referenced_stack_images(self.root),
+            [
+                ("compose.yaml", "postgres", "16"),
+                ("Containerfile", "rust", "1-bookworm"),
+                ("Containerfile", "fedora", "42"),
+                ("Containerfile", "busybox", "1"),
+                ("packaging/quadlet/lumenark-hub-db.container", "postgres", "16"),
+            ],
+        )
+
+    def test_quoted_image_value_is_unquoted(self):
+        write(
+            self.root,
+            "compose.yaml",
+            'services:\n  db:\n    image: "docker.io/library/postgres:16"\n',
+        )
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        self.assertEqual(check_docs.check_bundled_assets(self.root), [])
+
+    def test_pin_match_is_strict(self):
+        # A recorded pin must match exactly as referenced; a leading "@"
+        # in the cell does not match a digest-only reference's pin.
+        write(self.root, "compose.yaml", "services:\n  db:\n    image: postgres@sha256:abc\n")
+        write(self.root, "Containerfile", "")
+        os.remove(os.path.join(self.root, "packaging/quadlet/lumenark-hub-db.container"))
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.replace(
+                "| `docker.io/library/postgres` | `16` | PostgreSQL | db image. |",
+                "| `docker.io/library/postgres` | `@sha256:abc` | PostgreSQL | db image. |",
+            ).replace(
+                "| `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | builder. |\n", ""
+            ).replace(
+                "| `docker.io/library/fedora` | `42` | MIT | runtime. |\n", ""
+            ),
+        )
+        errors = check_docs.check_bundled_assets(self.root)
+        self.assertTrue(any("pin" in e and "postgres" in e for e in errors), errors)
+
+    def test_run_checks_includes_bundled_assets(self):
+        # run_checks needs the rest of a minimal valid repo around the root.
+        write(self.root, "openspec/project.md", VALID_PROJECT_MD)
+        write(self.root, "openspec/specs/platform/spec.md", VALID_SPEC_MD)
+        write(self.root, "README.md", VALID_README_MD)
+        write(self.root, "docs/roadmap.md", "# Roadmap\n")
+        write(self.root, "docs/decisions/README.md", VALID_ADR_INDEX_MD)
+        write(self.root, "docs/decisions/001-first-decision.md", "# ADR-001\n")
+        write(self.root, "docs/feature-map.md", VALID_FEATURE_MAP_MD)
+        write(
+            self.root,
+            "docs/dependencies.md",
+            DEPS_MD_WITH_ASSETS.split("## Bundled assets", 1)[0] + "\n## Removed\n",
+        )
+        errors = check_docs.run_checks(self.root)
+        self.assertTrue(any("not in the Bundled assets" in e for e in errors), errors)
+
+
 if __name__ == "__main__":
     unittest.main()
