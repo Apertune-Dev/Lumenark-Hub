@@ -30,6 +30,12 @@
 # address and X-Forwarded-For is ignored, so unauthenticated requests share
 # the proxy's bucket (HUB_RATE_LIMIT_PER_MIN); keyed requests are limited
 # per key.
+#
+# Host-port note: publishing 443 needs a privileged port — on Linux rootless
+# podman this fails while ip_unprivileged_port_start=1024 (use rootful
+# podman, raise the sysctl, or map an unprivileged host port, e.g.
+# "8443:443"); podman machine forwards it for you. Host-port conflicts are
+# the operator's concern.
 services:
   db:
     image: docker.io/library/postgres:16
