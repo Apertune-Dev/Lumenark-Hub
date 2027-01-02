@@ -53,6 +53,12 @@ curl -k https://localhost/api/v1/version   # {"api_version":"1","hub_version":".
 podman compose down                          # graceful: SIGTERM drains requests
 ```
 
+Rootless Linux note: the proxy binds :443 on the host, which rootless
+podman cannot do while `net.ipv4.ip_unprivileged_port_start=1024` — start
+with `HUB_DOMAIN=localhost:8443 podman compose up -d --build` and curl
+`https://localhost:8443` instead (see
+[Host-port conflicts](#host-port-conflicts-operators-concern)).
+
 The default stack (ADR-014) binds the hub to **127.0.0.1:8080** with
 `HUB_REQUIRE_TLS=1` and terminates TLS at the **bundled Caddy proxy** on
 :443 — read the [TLS section](#tls-termination) before changing any of
@@ -92,7 +98,7 @@ Caddy TLS proxy), plus `packaging/Caddyfile`.
 ```bash
 podman build -t localhost/lumenark-hub:latest .
 mkdir -p ~/.config/containers/systemd
-cp packaging/quadlet/lumenark-hub.* packaging/Caddyfile ~/.config/containers/systemd/
+cp packaging/quadlet/* packaging/Caddyfile ~/.config/containers/systemd/
 systemctl --user daemon-reload
 systemctl --user start lumenark-hub-proxy.service   # pulls in hub -> db -> network via Requires/
 systemctl --user status lumenark-hub-proxy.service
@@ -205,11 +211,13 @@ off-host.
   **yours** (ADR-014 decision 3).
 - Clients must use the **domain name** (`https://localhost`, not
   `https://127.0.0.1`): certificate selection is name-based (SNI), and an
-  IP-literal URL sends no SNI, so the handshake fails.
+  IP-literal URL sends no SNI, so the proxy cannot select the certificate
+  and verification fails.
 
 ### Verification commands
 
 ```bash
+# (client needs OpenSSL ≥ 3.5 for the X25519MLKEM768 group)
 # Post-quantum handshake negotiates the hybrid group:
 openssl s_client -connect localhost:443 -servername localhost -groups X25519MLKEM768 </dev/null 2>/dev/null | grep Negotiated
 # -> "Negotiated TLS1.3 group: X25519MLKEM768"

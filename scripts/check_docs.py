@@ -7,7 +7,8 @@ Requirement/Scenario format, crate dependencies that violate the
 one-way direction, feature-map rows that name requirements or domains
 that do not exist, container images referenced by the deployment stack
 (the compose files, packaging/quadlet/, Containerfile) that are missing
-from the Bundled assets record (docs/dependencies.md), and — with
+from the Bundled assets record (docs/dependencies.md), Quadlet install
+commands in docs/deployment.md that miss unit files, and — with
 --release-tag TAG — release tags that do not match the workspace
 version in Cargo.toml (docs/versioning.md).
 
@@ -15,6 +16,7 @@ Run: python3 scripts/check_docs.py [--release-tag vX.Y.Z[-id]]
 """
 
 import argparse
+import fnmatch
 import os
 import re
 import sys
@@ -506,6 +508,48 @@ def check_feature_map(root):
     return errors
 
 
+def check_quadlet_install_docs(root):
+    """The Quadlet install command in docs/deployment.md must copy every
+    file in packaging/quadlet/ — a glob that misses units (e.g.
+    'lumenark-hub.*' misses the hyphenated 'lumenark-hub-db.container')
+    leaves the operator with a broken stack (slice-3 review finding).
+    Skipped when either side is missing (temp test roots).
+    """
+    quadlet_dir = os.path.join(root, "packaging", "quadlet")
+    deploy = os.path.join(root, "docs", "deployment.md")
+    if not os.path.isdir(quadlet_dir) or not os.path.exists(deploy):
+        return []
+    units = sorted(
+        f
+        for f in os.listdir(quadlet_dir)
+        if os.path.isfile(os.path.join(quadlet_dir, f))
+    )
+    if not units:
+        return []
+    covered = set()
+    for line in _read(deploy).splitlines():
+        if "cp " not in line or "packaging/quadlet" not in line:
+            continue
+        for token in line.split():
+            token = token.strip("`")
+            if token.rstrip("/") == "packaging/quadlet":
+                covered.update(units)
+                continue
+            if not token.startswith("packaging/quadlet/"):
+                continue
+            pattern = token[len("packaging/quadlet/") :].rstrip("/")
+            for f in units:
+                if fnmatch.fnmatch(f, pattern):
+                    covered.add(f)
+    return [
+        f"docs/deployment.md Quadlet install command does not copy "
+        f"packaging/quadlet/{f} — fix the cp glob (every unit must be "
+        "installed or the stack is broken)"
+        for f in units
+        if f not in covered
+    ]
+
+
 def run_checks(root, release_tag=None):
     errors = []
     errors += check_links(root)
@@ -515,6 +559,7 @@ def run_checks(root, release_tag=None):
     errors += check_dependency_direction(root)
     errors += check_feature_map(root)
     errors += check_bundled_assets(root)
+    errors += check_quadlet_install_docs(root)
     errors += check_notice(root)
     if release_tag is not None:
         errors += check_release_tag(root, release_tag)

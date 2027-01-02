@@ -318,6 +318,72 @@ class SplitImageRefTests(unittest.TestCase):
                 self.assertEqual(check_docs.split_image_ref(ref), expected)
 
 
+class QuadletInstallDocsTests(unittest.TestCase):
+    """The deployment.md Quadlet install cp must cover every unit file
+    (slice-3 review finding: 'lumenark-hub.*' misses hyphenated units)."""
+
+    UNITS = [
+        "lumenark-hub.container",
+        "lumenark-hub-db.container",
+        "lumenark-hub-proxy.container",
+        "lumenark-hub.network",
+    ]
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.root = self.tmp.name
+        for f in self.UNITS:
+            write(self.root, f"packaging/quadlet/{f}", "[Container]\n")
+        write(self.root, "packaging/Caddyfile", "# caddy\n")
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def _deploy(self, cp_line):
+        write(
+            self.root,
+            "docs/deployment.md",
+            "# Deployment\n\n```bash\n" + cp_line + "\n```\n",
+        )
+
+    def test_star_glob_covers_all_units(self):
+        self._deploy(
+            "cp packaging/quadlet/* packaging/Caddyfile ~/.config/containers/systemd/"
+        )
+        self.assertEqual(check_docs.check_quadlet_install_docs(self.root), [])
+
+    def test_dot_glob_missing_hyphenated_units_fails(self):
+        self._deploy(
+            "cp packaging/quadlet/lumenark-hub.* packaging/Caddyfile ~/.config/containers/systemd/"
+        )
+        errors = check_docs.check_quadlet_install_docs(self.root)
+        self.assertEqual(len(errors), 2, errors)
+        self.assertTrue(
+            any("lumenark-hub-db.container" in e for e in errors), errors
+        )
+        self.assertTrue(
+            any("lumenark-hub-proxy.container" in e for e in errors), errors
+        )
+
+    def test_explicit_file_list_passes(self):
+        self._deploy(
+            "cp "
+            + " ".join(f"packaging/quadlet/{f}" for f in self.UNITS)
+            + " ~/.config/containers/systemd/"
+        )
+        self.assertEqual(check_docs.check_quadlet_install_docs(self.root), [])
+
+    def test_skipped_without_deployment_md(self):
+        self.assertEqual(check_docs.check_quadlet_install_docs(self.root), [])
+
+    def test_skipped_without_quadlet_dir(self):
+        self._deploy("cp packaging/quadlet/* ~/.config/containers/systemd/")
+        import shutil
+
+        shutil.rmtree(os.path.join(self.root, "packaging", "quadlet"))
+        self.assertEqual(check_docs.check_quadlet_install_docs(self.root), [])
+
+
 class BundledAssetsTests(unittest.TestCase):
     """The Bundled assets record vs. actively referenced stack images."""
 
