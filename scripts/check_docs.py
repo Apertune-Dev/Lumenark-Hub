@@ -6,9 +6,10 @@ missing from the decisions index, specs that violate the OpenSpec
 Requirement/Scenario format, crate dependencies that violate the
 one-way direction, feature-map rows that name requirements or domains
 that do not exist, container images referenced by the deployment stack
-that are missing from the Bundled assets record (docs/dependencies.md),
-and — with --release-tag TAG — release tags that do not match the
-workspace version in Cargo.toml (docs/versioning.md).
+(the compose files, packaging/quadlet/, Containerfile) that are missing
+from the Bundled assets record (docs/dependencies.md), and — with
+--release-tag TAG — release tags that do not match the workspace
+version in Cargo.toml (docs/versioning.md).
 
 Run: python3 scripts/check_docs.py [--release-tag vX.Y.Z[-id]]
 """
@@ -291,11 +292,12 @@ def _active_lines(text):
 
 
 def referenced_stack_images(root):
-    """Images actively referenced in compose.yaml, Containerfile, packaging/quadlet/.
+    """Images actively referenced in the compose files, Containerfile, quadlet.
 
     Returns a list of (source, name, pin) with normalized names. First-party
     images (localhost/lumenark-hub*, built from this repo's own Containerfile)
-    and 'scratch' are excluded.
+    and 'scratch' are excluded. All root files named compose*.yaml/.yml are
+    scanned, so every stack variant (e.g. compose.bridge.yaml) is covered.
     """
     refs = []
 
@@ -305,12 +307,16 @@ def referenced_stack_images(root):
             return
         refs.append((source, name, pin))
 
-    compose = os.path.join(root, "compose.yaml")
-    if os.path.exists(compose):
-        for line in _active_lines(_read(compose)):
+    for fname in sorted(os.listdir(root)):
+        if not fname.startswith("compose") or not fname.endswith((".yaml", ".yml")):
+            continue
+        path = os.path.join(root, fname)
+        if not os.path.isfile(path):
+            continue
+        for line in _active_lines(_read(path)):
             m = re.match(r"\s*image:\s*([^\s#]+)", line)
             if m:
-                add("compose.yaml", m.group(1))
+                add(fname, m.group(1))
 
     containerfile = os.path.join(root, "Containerfile")
     if os.path.exists(containerfile):
@@ -351,13 +357,13 @@ def referenced_stack_images(root):
 def check_bundled_assets(root):
     """Bundled assets record vs. actively referenced stack images, both ways.
 
-    Every image actively referenced in compose.yaml, packaging/quadlet/, or
-    Containerfile (including external images pulled via COPY --from) must
-    appear in the '## Bundled assets' table of docs/dependencies.md with a
-    matching version/digest pin, and every table row must be actively
-    referenced (commented-out references do not count). Malformed or duplicate
-    table rows are errors. Skipped when the root has no docs/dependencies.md
-    (temp test roots).
+    Every image actively referenced in the compose files (compose*.yaml),
+    packaging/quadlet/, or Containerfile (including external images pulled
+    via COPY --from) must appear in the '## Bundled assets' table of
+    docs/dependencies.md with a matching version/digest pin, and every table
+    row must be actively referenced (commented-out references do not count).
+    Malformed or duplicate table rows are errors. Skipped when the root has
+    no docs/dependencies.md (temp test roots).
     """
     deps_path = os.path.join(root, "docs", "dependencies.md")
     if not os.path.exists(deps_path):

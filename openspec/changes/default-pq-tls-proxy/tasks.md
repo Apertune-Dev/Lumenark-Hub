@@ -34,25 +34,25 @@ local-postgres and the AGENTS.md dev-db ports.
 
 ## Slice 2 — stack: bundled TLS proxy in compose + Quadlet (design §1, §2)
 
-- [ ] `compose.yaml`: add the proxy service (Caddy, pinned by digest to a Go ≥ 1.24
+- [x] `compose.yaml`: add the proxy service (Caddy, pinned by digest to a Go ≥ 1.24
       build — pin verified and recorded in the PR), Caddyfile mounted, certificate
       modes per design §2 (self-generated local-CA default, operator-provided via
       volume/env)
-- [ ] Record Caddy (pinned digest, Apache-2.0) in the "Bundled assets" table **in
+- [x] Record Caddy (pinned digest, Apache-2.0) in the "Bundled assets" table **in
       this same PR** (record-with-reference, design §4)
-- [ ] `compose.yaml`: host networking for Hub + proxy (owner decision); Hub binds
+- [x] `compose.yaml`: host networking for Hub + proxy (owner decision); Hub binds
       `127.0.0.1:8080` with `HUB_REQUIRE_TLS=1`; proxy binds 443 (80 only when public
       ACME certificates are used)
-- [ ] `compose.yaml`: database stays on the bridge network with its port published on
+- [x] `compose.yaml`: database stays on the bridge network with its port published on
       the configurable loopback port `HUB_DB_PUBLISH_PORT` (default 55433 — not 5432
       local-postgres collision, not 55432 AGENTS.md dev-db collision);
       `HUB_DATABASE_URL` points at `127.0.0.1:$HUB_DB_PUBLISH_PORT`
-- [ ] Documented bridge variant for hosts without host networking (Hub port
+- [x] Documented bridge variant for hosts without host networking (Hub port
       unpublished, `HUB_REQUIRE_TLS=0`) — compose override file or documented variant
-- [ ] `packaging/quadlet/`: matching proxy unit + network updates (host networking for
+- [x] `packaging/quadlet/`: matching proxy unit + network updates (host networking for
       Hub + proxy, loopback-published database port)
-- [ ] Header comments rewritten (topology, TLS note, host-port-conflict note)
-- [ ] All five checks green
+- [x] Header comments rewritten (topology, TLS note, host-port-conflict note)
+- [x] All five checks green
 
 ## Slice 3 — proof + docs (design §3, §5)
 

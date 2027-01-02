@@ -41,21 +41,22 @@ referenced in `compose.yaml`, `packaging/quadlet/`, and `Containerfile`.
 
 Non-crate third-party assets (container images) referenced by the deployment
 stack. `scripts/check_docs.py` validates this table **bidirectionally** against
-`compose.yaml`, `packaging/quadlet/`, and `Containerfile`: every actively
-referenced image must appear here with a matching pin, and every row must be
-actively referenced (commented-out references do not count). The pin cell must
-match the tag/digest exactly as referenced. First-party images built from this
-repo's own `Containerfile` (`localhost/lumenark-hub*`) are exempt — their
-attributions come from the generated `NOTICE` inside the image. Record an image
-in the same change that first references it (licensing.md: never add an asset
-silently); licenses verified 2027-01-01 against the upstream projects, not
-assumed.
+the compose files (`compose*.yaml`), `packaging/quadlet/`, and `Containerfile`:
+every actively referenced image must appear here with a matching pin, and every
+row must be actively referenced (commented-out references do not count). The
+pin cell must match the tag/digest exactly as referenced. First-party images
+built from this repo's own `Containerfile` (`localhost/lumenark-hub*`) are
+exempt — their attributions come from the generated `NOTICE` inside the image.
+Record an image in the same change that first references it (licensing.md:
+never add an asset silently); licenses verified 2027-01-01 against the
+upstream projects, not assumed.
 
 | Asset | Version/digest pin | License (SPDX) | Obligations / notes |
 |---|---|---|---|
 | `docker.io/library/postgres` | `16` | PostgreSQL | Official Docker Library image (docker-library/postgres, PostgreSQL License — verified 2027-01-01 against the upstream LICENSE). Referenced by the compose `db` service and the Quadlet db unit. Carries the PostgreSQL server (PostgreSQL License) plus a Debian userland whose packages keep their own licenses. |
 | `docker.io/library/rust` | `1-bookworm` | MIT OR Apache-2.0 | Official Rust image (rust-lang/docker-rust, dual-licensed MIT OR Apache-2.0 — verified 2027-01-01 against the upstream repository). Containerfile builder stage only; not shipped in the runtime image. Debian bookworm userland packages keep their own licenses. |
 | `docker.io/library/fedora` | `42` | MIT | Official Fedora image, Containerfile runtime stage (ships in the Hub image). The Fedora Linux compilation is MIT-licensed; each package inside keeps its own license — see the Fedora Linux license page (docs.fedoraproject.org/en-US/legal/fedora-linux-license/), verified 2027-01-01. |
+| `docker.io/library/caddy` | `2.10.2@sha256:c3d7ee5d2b11f9dc54f947f68a734c84e9c9666c92c88a7f30b9cba5da182adb` | Apache-2.0 | Official Caddy image (caddyserver/caddy, Apache-2.0 — verified 2027-01-01 against the upstream LICENSE). Bundled TLS-terminating reverse proxy (ADR-014 decision 4), referenced by compose.yaml, compose.bridge.yaml, and the Quadlet proxy unit. Pinned by digest; the 2.10.2 binary is built with Go 1.25.0 (≥ 1.24, verified in the image), so TLS 1.3 offers the hybrid post-quantum group X25519MLKEM768 by default with classical fallback. |
 
 ## Removed
 
